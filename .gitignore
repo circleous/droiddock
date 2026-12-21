@@ -1,0 +1,10 @@
+# Build outputs
+/droiddock
+/droiddock.exe
+/DroidDock.app/
+/DroidDock.dmg
+/*.syso
+
+# Local tooling
+.DS_Store
+*.log
