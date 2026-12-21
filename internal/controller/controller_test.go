@@ -51,6 +51,7 @@ type harness struct {
 	c       *Controller
 	exec    *fakeExecutor
 	menu    *fyne.Menu
+	first   *fyne.Menu // the menu Menu returned, as main gives it to the tray
 	tracked []tracked
 	quit    bool
 }
@@ -88,12 +89,16 @@ func startHarness(t *testing.T, loaded session.Outcome, entries ...avd.Entry) *h
 			return session.Outcome{Entries: append([]avd.Entry(nil), entries...)}
 		},
 	}}}
-	h.c = newController(func() { h.quit = true }, func(m *fyne.Menu) { h.menu = m }, h.exec)
+	h.c = newController(func() { h.quit = true }, func(tray *fyne.Menu, items []*fyne.MenuItem) {
+		tray.Items = items
+		h.menu = tray
+	}, h.exec)
 	h.c.spawn = func(work func()) { work() }
 	h.c.track = func(_ context.Context, epoch uint64, adbPath, addr string) {
 		h.tracked = append(h.tracked, tracked{epoch, adbPath, addr})
 	}
 	h.menu = h.c.Menu()
+	h.first = h.menu
 	h.c.begin()
 	h.settle()
 	return h
@@ -330,5 +335,22 @@ func TestRefreshReadsStartAtLoginFromTheOS(t *testing.T) {
 	h.click("Settings", "Refresh now")
 	if !h.find("Settings", "Start at login").Checked {
 		t.Fatal("an entry added in the OS settings is not checked after Refresh now")
+	}
+}
+
+// Fyne's tray redraws the first menu it was given once it is ready, so the
+// controller must update that menu rather than hand over a new one.
+func TestTrayKeepsTheFirstMenuAndShowsTheLatestItems(t *testing.T) {
+	h := newHarness(t, testEnv(), pixel4)
+	if h.menu != h.first {
+		t.Fatal("the startup refresh gave the tray a different menu")
+	}
+	if got := labels(h.first); !reflect.DeepEqual(got, []string{"○ Pixel_4", "Settings", "Quit"}) {
+		t.Fatalf("first menu after startup = %v", got)
+	}
+
+	h.click("○ Pixel_4", "Delete…")
+	if h.menu != h.first || h.find("○ Pixel_4", "Confirm delete Pixel_4") == nil {
+		t.Fatalf("after arming a delete the tray shows %v, not the first menu updated", labels(h.menu))
 	}
 }

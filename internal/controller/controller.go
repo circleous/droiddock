@@ -20,6 +20,15 @@ const (
 	rescanInterval       = 60 * time.Second
 )
 
+// traySetterFunc shows items in the tray by replacing the items of tray, the
+// menu the tray was first given, and then setting that menu again.
+//
+// The tray must never be given a different menu. Fyne's tray redraws the
+// first menu it was given once the tray is ready, which happens after the
+// app starts running. A different menu set before then would be overwritten
+// by the first one and stay on screen until the next change.
+type traySetterFunc func(tray *fyne.Menu, items []*fyne.MenuItem)
+
 // runner runs one run-once effect and returns its outcome.
 type runner interface {
 	Run(session.Effect) session.Outcome
@@ -30,12 +39,14 @@ type runner interface {
 // once go to its runner, and every outcome comes back through session.Done.
 type Controller struct {
 	quit     func()
-	setMenu  func(*fyne.Menu) // nil when the platform has no tray
+	setMenu  traySetterFunc // nil when the platform has no tray
 	executor runner
 	events   chan session.Event
 
 	state    session.State
 	lastHash string
+	// tray is the menu Menu returned, which main gave to the tray first.
+	tray *fyne.Menu
 
 	// spawn runs an effect off the event loop. Tests run it inline.
 	spawn func(func())
@@ -60,7 +71,7 @@ func New(a fyne.App, inputs environment.Inputs, logPath string, login autostart.
 	return newController(a.Quit, traySetter(a), x)
 }
 
-func newController(quit func(), setMenu func(*fyne.Menu), x runner) *Controller {
+func newController(quit func(), setMenu traySetterFunc, x runner) *Controller {
 	c := &Controller{
 		quit:     quit,
 		setMenu:  setMenu,
@@ -81,10 +92,12 @@ func newController(quit func(), setMenu func(*fyne.Menu), x runner) *Controller 
 	return c
 }
 
-// Menu builds the initial tray menu before the Fyne run loop starts.
+// Menu builds the menu to give the tray before the Fyne app runs. Every later
+// change replaces the items of this same menu; see traySetterFunc.
 func (c *Controller) Menu() *fyne.Menu {
 	_, hash, built := c.project()
 	c.lastHash = hash
+	c.tray = built
 	return built
 }
 
@@ -159,7 +172,7 @@ func (c *Controller) project() ([]menu.Node, string, *fyne.Menu) {
 }
 
 func (c *Controller) refreshMenu() {
-	if c.setMenu == nil {
+	if c.setMenu == nil || c.tray == nil {
 		return
 	}
 	_, hash, built := c.project()
@@ -167,7 +180,7 @@ func (c *Controller) refreshMenu() {
 		return
 	}
 	c.lastHash = hash
-	c.setMenu(built)
+	c.setMenu(c.tray, built.Items)
 }
 
 func (c *Controller) armDeleteTimer(effect session.Effect) {
@@ -189,15 +202,19 @@ func (c *Controller) startTracker(effect session.Effect) {
 	c.track(ctx, effect.Epoch, effect.ADBPath, effect.Addr)
 }
 
-// traySetter returns how to replace the tray menu, or nil without a tray. Fyne
-// requires the tray to be changed on the main thread.
-func traySetter(a fyne.App) func(*fyne.Menu) {
+// traySetter returns how to update the tray, or nil without a tray. The
+// items change on the main thread, where Fyne reads them when it draws the
+// tray.
+func traySetter(a fyne.App) traySetterFunc {
 	desk, ok := a.(desktop.App)
 	if !ok {
 		return nil
 	}
-	return func(m *fyne.Menu) {
-		fyne.Do(func() { desk.SetSystemTrayMenu(m) })
+	return func(tray *fyne.Menu, items []*fyne.MenuItem) {
+		fyne.Do(func() {
+			tray.Items = items
+			desk.SetSystemTrayMenu(tray)
+		})
 	}
 }
 
