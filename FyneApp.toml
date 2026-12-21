@@ -5,4 +5,4 @@ Icon = "Icon.png"
 Name = "DroidDock"
 ID = "io.github.circleous.droiddock"
 Version = "0.1.0"
-Build = 7
+Build = 9
