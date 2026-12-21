@@ -13,7 +13,7 @@ never opens a window.
 - Shut down a running emulator.
 - Copy an AVD name or adb serial.
 - Delete an AVD with a two-click confirmation; the emulator is stopped first.
-- Settings menu with SDK path, config file editing and refresh.
+- Settings menu with SDK path, config file editing, refresh and start at login.
 - Dismissible error row and an append-only log file.
 - The macOS menu bar icon is a template image, so it matches light and dark mode.
 
@@ -74,7 +74,7 @@ to hide it (see Packaging below).
 ○ Pixel_4              ▸  stopped AVD
 ● A16_Playstore        ▸  running AVD
 ────────────
-Settings               ▸  SDK path, Edit config file…, Refresh now
+Settings               ▸  SDK path, Edit config file…, Refresh now, Start at login
 ────────────
 Quit
 ```
@@ -113,6 +113,26 @@ adbServerPort = 0
 
 Config changes are applied when you choose **Settings → Refresh now** or
 restart the app. **Edit config file…** opens the file in your default editor.
+
+## Start at login
+
+**Settings → Start at login** adds DroidDock to the programs your OS starts
+when you log in. It registers the executable that is running now, so turn it
+on from the copy you mean to keep: on macOS, a `DroidDock.app` built as in
+[Packaging](#packaging) and moved to `/Applications`. A `go run` build lives
+in a temporary folder that Go deletes. To change the path, turn the setting
+off and on again from the new copy.
+
+| OS      | Entry                                                                 |
+| ------- | --------------------------------------------------------------------- |
+| macOS   | `~/Library/LaunchAgents/io.github.circleous.droiddock.plist`          |
+| Linux   | `$XDG_CONFIG_HOME/autostart/io.github.circleous.droiddock.desktop`    |
+| Windows | `DroidDock` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
+
+The checkmark shows whether the entry exists. It is read again on
+**Refresh now**, so it follows an entry you remove yourself. On macOS 13 and
+later, switching DroidDock off under **System Settings → General → Login
+Items** leaves the file in place, so the checkmark stays on.
 
 ## Packaging
 

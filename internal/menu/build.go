@@ -22,7 +22,7 @@ func Build(state State) []Node {
 	}
 
 	nodes = append(nodes, separator())
-	nodes = append(nodes, settingsNode(state.SDKPath))
+	nodes = append(nodes, settingsNode(state.SDKPath, state.StartAtLogin))
 	nodes = append(nodes, separator())
 	nodes = append(nodes, Node{Label: "Quit", Cmd: CmdQuit})
 	return nodes
@@ -73,7 +73,7 @@ func avdNode(device AVD, pendingDelete string) Node {
 	return node
 }
 
-func settingsNode(sdkPath string) Node {
+func settingsNode(sdkPath string, startAtLogin bool) Node {
 	label := "Android SDK: not found"
 	if sdkPath != "" {
 		label = "Android SDK: " + sdkPath
@@ -84,6 +84,8 @@ func settingsNode(sdkPath string) Node {
 			{Label: label, Disabled: true},
 			{Label: "Edit config file…", Cmd: CmdEditConfig},
 			{Label: "Refresh now", Cmd: CmdRefresh},
+			separator(),
+			{Label: "Start at login", Cmd: CmdStartAtLogin, Checked: startAtLogin},
 		},
 	}
 }

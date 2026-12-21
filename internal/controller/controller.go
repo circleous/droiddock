@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 
 	"github.com/circleous/droiddock/internal/adb"
+	"github.com/circleous/droiddock/internal/autostart"
 	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/executor"
 	"github.com/circleous/droiddock/internal/menu"
@@ -48,10 +49,11 @@ type Controller struct {
 
 // New builds the controller for a. inputs are the process facts the
 // Environment is resolved from; logPath is where Notices are appended, or ""
-// for no log.
-func New(a fyne.App, inputs environment.Inputs, logPath string) *Controller {
+// for no log; login is this program's entry in the OS list of programs
+// started at login.
+func New(a fyne.App, inputs environment.Inputs, logPath string, login autostart.Login) *Controller {
 	x := executor.Executor{
-		Ports:   executor.Production(clipboardWriter(a)),
+		Ports:   executor.Production(clipboardWriter(a), login),
 		Inputs:  inputs,
 		LogPath: logPath,
 	}

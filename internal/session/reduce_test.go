@@ -254,6 +254,7 @@ func TestApplyRefreshAppliesLoadedEnvironment(t *testing.T) {
 	wantEffects := []Effect{
 		{Kind: EffectScanAVDs, Epoch: 3, AVDHome: "/other/avd"},
 		{Kind: EffectStartTracker, Epoch: 3, ADBPath: "/other/sdk/adb", Addr: "10.0.0.2:5038"},
+		{Kind: EffectReadStartAtLogin, Epoch: 3},
 	}
 	if !reflect.DeepEqual(effects, wantEffects) {
 		t.Fatalf("effects = %#v, want %#v", effects, wantEffects)
@@ -298,6 +299,7 @@ func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 		{Kind: EffectLog, Epoch: next.Epoch, Message: "parse config /x: bad toml"},
 		{Kind: EffectScanAVDs, Epoch: next.Epoch, AVDHome: s.Env.AVDHome},
 		{Kind: EffectStartTracker, Epoch: next.Epoch, ADBPath: s.Env.ADBPath, Addr: s.Env.ADBServerAddr},
+		{Kind: EffectReadStartAtLogin, Epoch: next.Epoch},
 	}
 	if !reflect.DeepEqual(effects, wantEffects) {
 		t.Fatalf("effects = %#v, want %#v", effects, wantEffects)
@@ -780,8 +782,8 @@ func TestApplyStartupAndRefreshShowTheSameConfigNotice(t *testing.T) {
 	if !reflect.DeepEqual(started.Env, fallback) {
 		t.Fatalf("startup must use the fallback Environment: %+v", started.Env)
 	}
-	if len(effects) != 3 || !reflect.DeepEqual(effects[1], scanEffect(started)) {
-		t.Fatalf("startup effects = %#v, want a log, a scan and a tracker start", effects)
+	if len(effects) != 4 || !reflect.DeepEqual(effects[1], scanEffect(started)) {
+		t.Fatalf("startup effects = %#v, want a log, a scan, a tracker start and a start-at-login read", effects)
 	}
 
 	_, load = emit(t, baseState(), command(menu.CmdRefresh, ""))
@@ -792,5 +794,53 @@ func TestApplyStartupAndRefreshShowTheSameConfigNotice(t *testing.T) {
 
 	if started.ErrorText != "parse config /cfg/config.toml: bad toml" || refreshed.ErrorText != started.ErrorText {
 		t.Fatalf("startup notice %q, refresh notice %q; want the same config error", started.ErrorText, refreshed.ErrorText)
+	}
+}
+
+func TestApplyStartAtLoginToggle(t *testing.T) {
+	s := baseState()
+	s, set := emit(t, s, command(menu.CmdStartAtLogin, ""))
+	if want := (Effect{Kind: EffectSetStartAtLogin, Epoch: s.Epoch, StartAtLogin: true}); !reflect.DeepEqual(set, want) {
+		t.Fatalf("toggle while off = %#v, want %#v", set, want)
+	}
+	if s.StartAtLogin {
+		t.Fatal("the setting changed before the OS entry was written")
+	}
+
+	s, effects := Apply(s, Done(set, Outcome{}))
+	if !s.StartAtLogin || len(effects) != 0 {
+		t.Fatalf("after a written entry: on = %v, effects %#v", s.StartAtLogin, effects)
+	}
+
+	_, unset := emit(t, s, command(menu.CmdStartAtLogin, ""))
+	if unset.StartAtLogin {
+		t.Fatalf("toggle while on = %#v, want to turn it off", unset)
+	}
+}
+
+func TestApplyStartAtLoginFailureKeepsSettingAndShowsNotice(t *testing.T) {
+	s := baseState()
+	_, set := emit(t, s, command(menu.CmdStartAtLogin, ""))
+	next, _ := Apply(s, Done(set, Outcome{Err: errors.New("executable path unknown")}))
+	if next.StartAtLogin || next.ErrorText != "start at login: executable path unknown" {
+		t.Fatalf("on = %v, notice %q", next.StartAtLogin, next.ErrorText)
+	}
+}
+
+func TestApplyStartAtLoginReadFollowsTheOS(t *testing.T) {
+	s := baseState()
+	read := Effect{Kind: EffectReadStartAtLogin, Epoch: s.Epoch}
+
+	on, _ := Apply(s, Done(read, Outcome{On: true}))
+	if !on.StartAtLogin {
+		t.Fatal("a read that finds the entry must turn the setting on")
+	}
+	off, _ := Apply(on, Done(read, Outcome{On: false}))
+	if off.StartAtLogin {
+		t.Fatal("a read that finds no entry must turn the setting off")
+	}
+	failed, _ := Apply(on, Done(read, Outcome{Err: errors.New("permission denied")}))
+	if !failed.StartAtLogin || failed.ErrorText != "start at login: permission denied" {
+		t.Fatalf("failed read: on = %v, notice %q", failed.StartAtLogin, failed.ErrorText)
 	}
 }

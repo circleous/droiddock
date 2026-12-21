@@ -13,6 +13,7 @@ const (
 	CmdDelete       Command = "delete"
 	CmdRefresh      Command = "refresh"
 	CmdEditConfig   Command = "edit-config"
+	CmdStartAtLogin Command = "start-at-login"
 	CmdDismissError Command = "dismiss-error"
 	CmdQuit         Command = "quit"
 )
@@ -42,4 +43,5 @@ type State struct {
 	Error         string
 	PendingDelete string
 	AVDs          []AVD
+	StartAtLogin  bool
 }

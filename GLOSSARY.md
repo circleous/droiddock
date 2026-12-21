@@ -44,6 +44,10 @@ _Avoid_: pending delete, trash, removal prompt
 The single message at the top of the menu when something needs the user's attention: an action failed, the adb server can't be reached, or adb is missing. Dismissing it clears it until the problem happens again.
 _Avoid_: banner, alert, error row, toast
 
+**Start at login**:
+Whether the OS starts DroidDock when the user logs in. No OS starts a tray program before a user logs in, so login is the earliest start there is.
+_Avoid_: start at boot, autostart, launch on startup
+
 **Session**:
-The live state of one DroidDock run: its **Environment**, discovered AVDs, which are **Running**, any armed **delete confirmation**, and the current **notice**.
+The live state of one DroidDock run: its **Environment**, discovered AVDs, which are **Running**, any armed **delete confirmation**, the current **notice**, and whether **start at login** is on.
 _Avoid_: app state, controller, model, store

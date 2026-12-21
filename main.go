@@ -13,6 +13,7 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 
+	"github.com/circleous/droiddock/internal/autostart"
 	"github.com/circleous/droiddock/internal/config"
 	"github.com/circleous/droiddock/internal/controller"
 	"github.com/circleous/droiddock/internal/environment"
@@ -37,15 +38,26 @@ func trayIcon(goos string) fyne.Resource {
 // processInputs gathers the facts about this process that the Environment is
 // resolved from. A directory the OS cannot name becomes "", which the
 // Environment reports as a Notice.
-func processInputs() environment.Inputs {
-	in := environment.Inputs{Lookup: os.Getenv}
+func processInputs(home string) environment.Inputs {
+	in := environment.Inputs{Lookup: os.Getenv, Home: home}
 	if dir, err := os.UserConfigDir(); err == nil {
 		in.ConfigPath = config.PathIn(dir)
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		in.Home = home
-	}
 	return in
+}
+
+// loginItem is this program's entry in the OS list of programs started at
+// login. It names the running executable with symlinks resolved, so the entry
+// does not break when a link to it moves. An unknown executable leaves Exe ""
+// and turning the setting on reports that.
+func loginItem(home string) autostart.Login {
+	login := autostart.Login{ID: appID, Name: "DroidDock", Home: home, Lookup: os.Getenv}
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			login.Exe = resolved
+		}
+	}
+	return login
 }
 
 // logPath is where Notices are appended, or "" when the OS names no cache
@@ -76,7 +88,8 @@ func main() {
 		desktopApp.SetSystemTrayIcon(trayIcon(runtime.GOOS))
 	}
 
-	ctrl := controller.New(a, processInputs(), logPath())
+	home, _ := os.UserHomeDir()
+	ctrl := controller.New(a, processInputs(home), logPath(), loginItem(home))
 	if desktopApp != nil {
 		desktopApp.SetSystemTrayMenu(ctrl.Menu())
 	}

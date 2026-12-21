@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/circleous/droiddock/internal/adb"
+	"github.com/circleous/droiddock/internal/autostart"
 	"github.com/circleous/droiddock/internal/avd"
 	"github.com/circleous/droiddock/internal/config"
 	"github.com/circleous/droiddock/internal/emulator"
@@ -20,18 +21,23 @@ import (
 )
 
 // Ports are the dependencies that cannot run inside a test: the adb and
-// emulator programs, and the desktop editor and clipboard.
+// emulator programs, the desktop editor and clipboard, and the OS list of
+// programs started at login.
 type Ports struct {
 	AvdName    func(adbPath, serial string) (string, error)
 	Stop       func(adbPath, serial string) error
 	Launch     func(emulatorPath, avdName string, variant emulator.Variant, extraFlags []string) error
 	OpenEditor func(path string) error
 	Copy       func(text string)
+
+	StartAtLogin    func() (bool, error)
+	SetStartAtLogin func(on bool) error
 }
 
 // Production wires the real adb, emulator and editor. The clipboard comes
-// from the caller, which owns the GUI.
-func Production(copyText func(string)) Ports {
+// from the caller, which owns the GUI, and login names this program's entry in
+// the OS list of programs started at login.
+func Production(copyText func(string), login autostart.Login) Ports {
 	return Ports{
 		AvdName: func(adbPath, serial string) (string, error) {
 			return adb.Bridge{ADBPath: adbPath}.AvdName(context.Background(), serial)
@@ -42,6 +48,9 @@ func Production(copyText func(string)) Ports {
 		Launch:     emulator.Launch,
 		OpenEditor: platform.OpenInEditor,
 		Copy:       copyText,
+
+		StartAtLogin:    login.Enabled,
+		SetStartAtLogin: login.Set,
 	}
 }
 
@@ -85,6 +94,11 @@ func (x Executor) Run(effect session.Effect) session.Outcome {
 		return session.Outcome{}
 	case session.EffectLog:
 		return session.Outcome{Err: x.appendLog(effect.Message)}
+	case session.EffectReadStartAtLogin:
+		on, err := x.Ports.StartAtLogin()
+		return session.Outcome{On: on, Err: err}
+	case session.EffectSetStartAtLogin:
+		return session.Outcome{Err: x.Ports.SetStartAtLogin(effect.StartAtLogin)}
 	default:
 		return session.Outcome{Err: fmt.Errorf("executor cannot run effect kind %d", effect.Kind)}
 	}

@@ -40,6 +40,8 @@ const (
 	EffectCopyText
 	EffectArmDeleteTimer
 	EffectLog
+	EffectReadStartAtLogin
+	EffectSetStartAtLogin
 )
 
 // Effect is one tagged side effect emitted by Apply. It carries every input its
@@ -63,6 +65,7 @@ type Effect struct {
 	Text         string      // CopyText
 	Gen          uint64      // ArmDeleteTimer
 	Message      string      // Log
+	StartAtLogin bool        // SetStartAtLogin: the setting to write
 }
 
 // Outcome is the raw result of running one Effect.
@@ -71,4 +74,5 @@ type Outcome struct {
 	Name    string          // LookupAvdName
 	Entries []avd.Entry     // ScanAVDs
 	Env     environment.Env // LoadEnv
+	On      bool            // ReadStartAtLogin
 }

@@ -71,7 +71,7 @@ func TestBuildSettings(t *testing.T) {
 	nodes := Build(State{SDKPath: "/sdk"})
 	settings := requireNode(t, nodes, "Settings")
 	labels := leafLabels(settings.Children)
-	want := []string{"Android SDK: /sdk", "Edit config file…", "Refresh now"}
+	want := []string{"Android SDK: /sdk", "Edit config file…", "Refresh now", "Start at login"}
 	if !reflect.DeepEqual(labels, want) {
 		t.Fatalf("settings children = %v, want %v", labels, want)
 	}
@@ -80,6 +80,14 @@ func TestBuildSettings(t *testing.T) {
 	}
 	assertCommand(t, settings.Children, "Edit config file…", CmdEditConfig, "")
 	assertCommand(t, settings.Children, "Refresh now", CmdRefresh, "")
+	assertCommand(t, settings.Children, "Start at login", CmdStartAtLogin, "")
+	if requireNode(t, settings.Children, "Start at login").Checked {
+		t.Fatal("start at login is checked while off")
+	}
+	on := Build(State{SDKPath: "/sdk", StartAtLogin: true})
+	if !requireNode(t, requireNode(t, on, "Settings").Children, "Start at login").Checked {
+		t.Fatal("start at login is not checked while on")
+	}
 
 	empty := Build(State{})
 	if got := requireNode(t, empty, "Settings").Children[0].Label; got != "Android SDK: not found" {

@@ -106,6 +106,8 @@ func applyCommand(s State, ev Event) (State, []Effect) {
 		return applyDelete(s, ev.Arg)
 	case menu.CmdRefresh:
 		return s, []Effect{{Kind: EffectLoadEnv, Epoch: s.Epoch}}
+	case menu.CmdStartAtLogin:
+		return s, []Effect{{Kind: EffectSetStartAtLogin, Epoch: s.Epoch, StartAtLogin: !s.StartAtLogin}}
 	case menu.CmdEditConfig:
 		if s.Env.ConfigPath == "" {
 			return setNotice(s, "config path unavailable")
@@ -190,6 +192,18 @@ func applyDone(s State, effect Effect, outcome Outcome) (State, []Effect) {
 			return setNotice(s, "open config: "+err.Error())
 		}
 		return s, nil
+	case EffectReadStartAtLogin:
+		if err != nil {
+			return setNotice(s, "start at login: "+err.Error())
+		}
+		s.StartAtLogin = outcome.On
+		return s, nil
+	case EffectSetStartAtLogin:
+		if err != nil {
+			return setNotice(s, "start at login: "+err.Error())
+		}
+		s.StartAtLogin = effect.StartAtLogin
+		return s, nil
 	default:
 		return s, nil
 	}
@@ -207,7 +221,9 @@ func noticeOnError(s State, err error, prefix string) (State, []Effect) {
 	return setNotice(s, prefix+": "+err.Error())
 }
 
-// applyEnvLoaded starts a new epoch with a freshly loaded Environment. A
+// applyEnvLoaded starts a new epoch with a freshly loaded Environment and
+// reads the start-at-login setting again, because the user can change it
+// outside DroidDock in the OS settings. A
 // failed load still yields a fallback Environment: it is used at startup, so
 // DroidDock works without a readable config file, but a refresh keeps the
 // Environment the Session already has, so a broken edit does not switch the
@@ -228,6 +244,7 @@ func applyEnvLoaded(s State, env environment.Env, err error) (State, []Effect) {
 	return s, append(effects,
 		scanEffect(s),
 		Effect{Kind: EffectStartTracker, Epoch: s.Epoch, ADBPath: s.Env.ADBPath, Addr: s.Env.ADBServerAddr},
+		Effect{Kind: EffectReadStartAtLogin, Epoch: s.Epoch},
 	)
 }
 

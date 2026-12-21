@@ -191,9 +191,10 @@ func TestFailedLaunchShowsNotice(t *testing.T) {
 		return session.Outcome{Err: errors.New("exit status 1")}
 	}
 
+	before := len(h.exec.ran)
 	h.click("○ Pixel_4", "Cold boot")
 
-	launch := h.exec.ran[2]
+	launch := h.exec.ran[before]
 	if launch.Kind != session.EffectLaunchEmulator || launch.EmulatorPath != "/sdk/emulator" ||
 		launch.Variant != session.VariantColdBoot || launch.Name != "Pixel_4" {
 		t.Fatalf("launch effect = %+v", launch)
@@ -296,5 +297,38 @@ func TestQuit(t *testing.T) {
 	h.click("Quit")
 	if !h.quit {
 		t.Fatal("Quit did not quit the app")
+	}
+}
+
+func TestStartAtLoginTogglesTheCheckmark(t *testing.T) {
+	h := newHarness(t, testEnv())
+	if item := h.find("Settings", "Start at login"); item == nil || item.Checked {
+		t.Fatalf("start at login before a toggle = %+v, want unchecked", item)
+	}
+
+	before := len(h.exec.ran)
+	h.click("Settings", "Start at login")
+	if set := h.exec.ran[before]; set.Kind != session.EffectSetStartAtLogin || !set.StartAtLogin {
+		t.Fatalf("ran %+v, want start at login turned on", set)
+	}
+	if !h.find("Settings", "Start at login").Checked {
+		t.Fatal("start at login is not checked after it was turned on")
+	}
+
+	h.click("Settings", "Start at login")
+	if h.find("Settings", "Start at login").Checked {
+		t.Fatal("start at login is still checked after it was turned off")
+	}
+}
+
+func TestRefreshReadsStartAtLoginFromTheOS(t *testing.T) {
+	h := newHarness(t, testEnv())
+	h.exec.outcomes[session.EffectReadStartAtLogin] = func(session.Effect) session.Outcome {
+		return session.Outcome{On: true}
+	}
+
+	h.click("Settings", "Refresh now")
+	if !h.find("Settings", "Start at login").Checked {
+		t.Fatal("an entry added in the OS settings is not checked after Refresh now")
 	}
 }

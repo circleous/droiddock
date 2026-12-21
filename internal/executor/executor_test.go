@@ -26,6 +26,7 @@ type fakePorts struct {
 	edited  []string
 	launch  []any
 	adbArgs [][2]string
+	login   bool
 }
 
 func (f *fakePorts) ports() executor.Ports {
@@ -53,6 +54,17 @@ func (f *fakePorts) ports() executor.Ports {
 		Copy: func(text string) {
 			f.calls = append(f.calls, "copy")
 			f.copied = append(f.copied, text)
+		},
+		StartAtLogin: func() (bool, error) {
+			f.calls = append(f.calls, "read-login")
+			return f.login, f.err
+		},
+		SetStartAtLogin: func(on bool) error {
+			f.calls = append(f.calls, "set-login")
+			if f.err == nil {
+				f.login = on
+			}
+			return f.err
 		},
 	}
 }
@@ -246,5 +258,25 @@ func TestRunRefusesLongLivedEffects(t *testing.T) {
 		if out := run(t, &fakePorts{}, session.Effect{Kind: kind}); out.Err == nil {
 			t.Fatalf("kind %d ran without error", kind)
 		}
+	}
+}
+
+func TestRunStartAtLogin(t *testing.T) {
+	fake := &fakePorts{}
+	x := executor.Executor{Ports: fake.ports()}
+
+	if out := x.Run(session.Effect{Kind: session.EffectSetStartAtLogin, StartAtLogin: true}); out.Err != nil || !fake.login {
+		t.Fatalf("set on: %+v, login %v", out, fake.login)
+	}
+	if out := x.Run(session.Effect{Kind: session.EffectReadStartAtLogin}); out.Err != nil || !out.On {
+		t.Fatalf("read after set on = %+v", out)
+	}
+	if out := x.Run(session.Effect{Kind: session.EffectSetStartAtLogin, StartAtLogin: false}); out.Err != nil || fake.login {
+		t.Fatalf("set off: %+v, login %v", out, fake.login)
+	}
+
+	fake.err = errors.New("denied")
+	if out := x.Run(session.Effect{Kind: session.EffectReadStartAtLogin}); out.Err == nil {
+		t.Fatal("read error not reported")
 	}
 }

@@ -114,7 +114,7 @@ func TestViewEmptyAndSettings(t *testing.T) {
 	if !ok {
 		t.Fatalf("settings row missing: %+v", nodes)
 	}
-	if got := childLabels(settings); !reflect.DeepEqual(got, []string{"Android SDK: /sdk", "Edit config file…", "Refresh now"}) {
+	if got := childLabels(settings); !reflect.DeepEqual(got, []string{"Android SDK: /sdk", "Edit config file…", "Refresh now", "Start at login"}) {
 		t.Fatalf("settings children = %v", got)
 	}
 }

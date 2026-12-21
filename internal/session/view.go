@@ -25,5 +25,6 @@ func View(s State) []menu.Node {
 		Error:         notice,
 		PendingDelete: s.pendingDelete.name,
 		AVDs:          devices,
+		StartAtLogin:  s.StartAtLogin,
 	})
 }

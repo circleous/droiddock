@@ -22,6 +22,7 @@ type State struct {
 	Running       running
 	ErrorText     string
 	TrackerStatus string
+	StartAtLogin  bool
 
 	pendingDelete pendingDelete
 	nextDeleteGen uint64
