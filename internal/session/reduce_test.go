@@ -29,6 +29,7 @@ func baseEnv() Env {
 		SDK:         sdk.SDK{Root: "/sdk", ADBPath: "/sdk/platform-tools/adb", EmulatorPath: "/sdk/emulator/emulator"},
 		AVDHome:     "/home/me/.android/avd",
 		TrackerAddr: "127.0.0.1:5037",
+		ConfigPath:  "/cfg/config.toml",
 	}
 }
 
@@ -39,15 +40,56 @@ func baseEntries() []avd.Entry {
 	}
 }
 
+var pixel4 = avd.Entry{Name: "Pixel_4", INIPath: "/avd/Pixel_4.ini", Dir: "/avd/Pixel_4.avd"}
+
 func baseState() State {
 	return State{
 		Epoch: 2,
 		Env:   baseEnv(),
 		Entries: []avd.Entry{
 			{Name: "A16_Playstore", INIPath: "/avd/A16_Playstore.ini", Dir: "/avd/A16_Playstore.avd"},
-			{Name: "Pixel_4", INIPath: "/avd/Pixel_4.ini", Dir: "/avd/Pixel_4.avd"},
+			pixel4,
 		},
 	}
+}
+
+// pixel4Running is a state where Pixel_4 runs on emulator-5554 and its name
+// has been resolved, reached through the tracker and lookup events.
+func pixel4Running(t *testing.T) State {
+	t.Helper()
+	s := baseState()
+	s, lookup := emit(t, s, Event{
+		Kind:    EventDevicesChanged,
+		Epoch:   s.Epoch,
+		Devices: []adb.Device{{Serial: "emulator-5554", State: "device"}},
+	})
+	s, effects := Apply(s, Done(lookup, Outcome{Name: "Pixel_4"}))
+	if len(effects) != 0 || s.Running.serialFor("Pixel_4") != "emulator-5554" {
+		t.Fatalf("setup: Pixel_4 not running: %+v", s.Running)
+	}
+	return s
+}
+
+func command(cmd menu.Command, arg string) Event {
+	return Event{Kind: EventCommand, Cmd: cmd, Arg: arg}
+}
+
+// emit applies ev and returns the single effect it must produce.
+func emit(t *testing.T, s State, ev Event) (State, Effect) {
+	t.Helper()
+	next, effects := Apply(s, ev)
+	if len(effects) != 1 {
+		t.Fatalf("event %+v emitted %d effects, want 1: %#v", ev, len(effects), effects)
+	}
+	return next, effects[0]
+}
+
+// confirmDelete arms and confirms a delete of name, returning what the
+// confirmation emitted.
+func confirmDelete(t *testing.T, s State, name string) (State, Effect) {
+	t.Helper()
+	armed, _ := Apply(s, command(menu.CmdDelete, name))
+	return emit(t, armed, command(menu.CmdDelete, name))
 }
 
 func TestApplyCommandDismissClearsBothNotices(t *testing.T) {
@@ -55,7 +97,7 @@ func TestApplyCommandDismissClearsBothNotices(t *testing.T) {
 	s.ErrorText = "launch Pixel_4: boom"
 	s.TrackerStatus = "adb server unreachable - booted state unavailable"
 
-	next, effects := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdDismissError})
+	next, effects := Apply(s, command(menu.CmdDismissError, ""))
 	if next.ErrorText != "" || next.TrackerStatus != "" {
 		t.Fatalf("dismiss left notices: %+v", next)
 	}
@@ -79,22 +121,24 @@ func TestApplyBootVariantsClearPendingAndEmitLaunch(t *testing.T) {
 			s := baseState()
 			s.pendingDelete = pendingDelete{name: "Pixel_4", gen: 1}
 
-			next, effects := Apply(s, Event{Kind: EventCommand, Cmd: tc.cmd, Arg: "Pixel_4"})
+			next, effects := Apply(s, command(tc.cmd, "Pixel_4"))
 			if next.pendingDelete.name != "" {
 				t.Fatalf("boot should clear pending delete: %+v", next.pendingDelete)
 			}
 			want := []Effect{{
-				Kind:       EffectLaunchEmulator,
-				Epoch:      s.Epoch,
-				Name:       "Pixel_4",
-				Variant:    tc.variant,
-				ExtraFlags: []string{"-no-boot-anim"},
+				Kind:         EffectLaunchEmulator,
+				Epoch:        s.Epoch,
+				EmulatorPath: "/sdk/emulator/emulator",
+				Name:         "Pixel_4",
+				Variant:      tc.variant,
+				ExtraFlags:   []string{"-no-boot-anim"},
 			}}
 			if !reflect.DeepEqual(effects, want) {
 				t.Fatalf("effects = %#v, want %#v", effects, want)
 			}
+			effects[0].ExtraFlags[0] = "mutated"
 			if !reflect.DeepEqual(next.Env.Config.LaunchFlags, []string{"-no-boot-anim"}) {
-				t.Fatalf("launch flags mutated: %v", next.Env.Config.LaunchFlags)
+				t.Fatalf("launch flags shared with the effect: %v", next.Env.Config.LaunchFlags)
 			}
 		})
 	}
@@ -104,16 +148,16 @@ func TestApplyShutdownCopyRefreshEdit(t *testing.T) {
 	t.Run("shutdown", func(t *testing.T) {
 		s := baseState()
 		s.pendingDelete = pendingDelete{name: "Pixel_4", gen: 1}
-		next, effects := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdShutdown, Arg: "emulator-5554"})
+		next, effects := Apply(s, command(menu.CmdShutdown, "emulator-5554"))
 		if next.pendingDelete.name != "" {
 			t.Fatalf("shutdown should clear pending delete")
 		}
 		want := []Effect{{
-			Kind:   EffectStopEmulator,
-			Epoch:  s.Epoch,
-			Serial: "emulator-5554",
-			Op:     OpShutdown,
-			Arg:    "emulator-5554",
+			Kind:    EffectStopEmulator,
+			Epoch:   s.Epoch,
+			ADBPath: "/sdk/platform-tools/adb",
+			Serial:  "emulator-5554",
+			Purpose: StopShutdown,
 		}}
 		if !reflect.DeepEqual(effects, want) {
 			t.Fatalf("effects = %#v, want %#v", effects, want)
@@ -123,7 +167,7 @@ func TestApplyShutdownCopyRefreshEdit(t *testing.T) {
 	t.Run("copy", func(t *testing.T) {
 		s := baseState()
 		for _, cmd := range []menu.Command{menu.CmdCopyName, menu.CmdCopySerial} {
-			_, effects := Apply(s, Event{Kind: EventCommand, Cmd: cmd, Arg: "emulator-5554"})
+			_, effects := Apply(s, command(cmd, "emulator-5554"))
 			want := []Effect{{Kind: EffectCopyText, Epoch: s.Epoch, Text: "emulator-5554"}}
 			if !reflect.DeepEqual(effects, want) {
 				t.Fatalf("%s effects = %#v, want %#v", cmd, effects, want)
@@ -133,7 +177,7 @@ func TestApplyShutdownCopyRefreshEdit(t *testing.T) {
 
 	t.Run("refresh", func(t *testing.T) {
 		s := baseState()
-		_, effects := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdRefresh})
+		_, effects := Apply(s, command(menu.CmdRefresh, ""))
 		want := []Effect{{Kind: EffectLoadEnv, Epoch: s.Epoch}}
 		if !reflect.DeepEqual(effects, want) {
 			t.Fatalf("effects = %#v, want %#v", effects, want)
@@ -142,17 +186,29 @@ func TestApplyShutdownCopyRefreshEdit(t *testing.T) {
 
 	t.Run("edit config", func(t *testing.T) {
 		s := baseState()
-		_, effects := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdEditConfig})
-		want := []Effect{{Kind: EffectOpenEditor, Epoch: s.Epoch}}
+		_, effects := Apply(s, command(menu.CmdEditConfig, ""))
+		want := []Effect{{Kind: EffectOpenEditor, Epoch: s.Epoch, ConfigPath: "/cfg/config.toml"}}
+		if !reflect.DeepEqual(effects, want) {
+			t.Fatalf("effects = %#v, want %#v", effects, want)
+		}
+	})
+
+	t.Run("edit config without a config path", func(t *testing.T) {
+		s := baseState()
+		s.Env.ConfigPath = ""
+		next, effects := Apply(s, command(menu.CmdEditConfig, ""))
+		if next.ErrorText != "config path unavailable" {
+			t.Fatalf("notice = %q", next.ErrorText)
+		}
+		want := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: "config path unavailable"}}
 		if !reflect.DeepEqual(effects, want) {
 			t.Fatalf("effects = %#v, want %#v", effects, want)
 		}
 	})
 }
 
-func TestApplyEnvLoadedSuccess(t *testing.T) {
+func TestApplyRefreshAppliesLoadedEnvironment(t *testing.T) {
 	s := baseState()
-	s.Epoch = 2
 	s.ErrorText = "old action notice"
 	s.TrackerStatus = "adb server unreachable - booted state unavailable"
 	s.Running = running{
@@ -167,8 +223,10 @@ func TestApplyEnvLoadedSuccess(t *testing.T) {
 		SDK:         sdk.SDK{Root: "/other/sdk", ADBPath: "/other/sdk/adb", EmulatorPath: "/other/sdk/emulator"},
 		AVDHome:     "/other/avd",
 		TrackerAddr: "10.0.0.2:5038",
+		ConfigPath:  "/cfg/config.toml",
 	}
-	next, effects := Apply(s, Event{Kind: EventEnvLoaded, Epoch: 2, Env: newEnv})
+	_, load := emit(t, s, command(menu.CmdRefresh, ""))
+	next, effects := Apply(s, Done(load, Outcome{Env: newEnv}))
 
 	if next.Epoch != 3 {
 		t.Fatalf("epoch = %d, want 3", next.Epoch)
@@ -190,8 +248,8 @@ func TestApplyEnvLoadedSuccess(t *testing.T) {
 	}
 
 	wantEffects := []Effect{
-		{Kind: EffectScanAVDs, Epoch: 3},
-		{Kind: EffectStartTracker, Epoch: 3, Addr: "10.0.0.2:5038"},
+		{Kind: EffectScanAVDs, Epoch: 3, AVDHome: "/other/avd"},
+		{Kind: EffectStartTracker, Epoch: 3, ADBPath: "/other/sdk/adb", Addr: "10.0.0.2:5038"},
 		{Kind: EffectArmDeleteTimer, Epoch: 3, Name: "Pixel_4", Gen: 4},
 	}
 	if !reflect.DeepEqual(effects, wantEffects) {
@@ -202,7 +260,7 @@ func TestApplyEnvLoadedSuccess(t *testing.T) {
 	}
 }
 
-func TestApplyEnvLoadedErrorKeepsEnvAndRestartsTracker(t *testing.T) {
+func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 	s := baseState()
 	s.ErrorText = "old action notice"
 	s.TrackerStatus = "adb server unreachable - booted state unavailable"
@@ -211,12 +269,11 @@ func TestApplyEnvLoadedErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 		resolving: map[string]bool{"emulator-5554": true},
 	}
 
-	next, effects := Apply(s, Event{
-		Kind:  EventEnvLoaded,
-		Epoch: s.Epoch,
-		Env:   Env{TrackerAddr: "ignored:1234"},
-		Err:   errors.New("parse config /x:   bad toml"),
-	})
+	_, load := emit(t, s, command(menu.CmdRefresh, ""))
+	next, effects := Apply(s, Done(load, Outcome{
+		Env: Env{TrackerAddr: "ignored:1234"},
+		Err: errors.New("parse config /x:   bad toml"),
+	}))
 
 	if !reflect.DeepEqual(next.Env, s.Env) {
 		t.Fatalf("config error must keep current env: %+v", next.Env)
@@ -236,8 +293,8 @@ func TestApplyEnvLoadedErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 
 	wantEffects := []Effect{
 		{Kind: EffectLog, Epoch: next.Epoch, Message: "config: parse config /x: bad toml"},
-		{Kind: EffectScanAVDs, Epoch: next.Epoch},
-		{Kind: EffectStartTracker, Epoch: next.Epoch, Addr: s.Env.TrackerAddr},
+		{Kind: EffectScanAVDs, Epoch: next.Epoch, AVDHome: s.Env.AVDHome},
+		{Kind: EffectStartTracker, Epoch: next.Epoch, ADBPath: s.Env.SDK.ADBPath, Addr: s.Env.TrackerAddr},
 	}
 	if !reflect.DeepEqual(effects, wantEffects) {
 		t.Fatalf("effects = %#v, want %#v", effects, wantEffects)
@@ -248,7 +305,7 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 	s := baseState()
 	s.TrackerStatus = "adb server unreachable - booted state unavailable"
 
-	next, effects := Apply(s, Event{
+	next, lookups := Apply(s, Event{
 		Kind:  EventDevicesChanged,
 		Epoch: s.Epoch,
 		Devices: []adb.Device{
@@ -262,19 +319,14 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 		t.Fatalf("device frame should clear tracker status: %q", next.TrackerStatus)
 	}
 	wantLookups := []Effect{
-		{Kind: EffectLookupAvdName, Epoch: s.Epoch, Serial: "emulator-5554"},
-		{Kind: EffectLookupAvdName, Epoch: s.Epoch, Serial: "emulator-5556"},
+		{Kind: EffectLookupAvdName, Epoch: s.Epoch, ADBPath: "/sdk/platform-tools/adb", Serial: "emulator-5554"},
+		{Kind: EffectLookupAvdName, Epoch: s.Epoch, ADBPath: "/sdk/platform-tools/adb", Serial: "emulator-5556"},
 	}
-	if !reflect.DeepEqual(effects, wantLookups) {
-		t.Fatalf("effects = %#v, want %#v", effects, wantLookups)
+	if !reflect.DeepEqual(lookups, wantLookups) {
+		t.Fatalf("effects = %#v, want %#v", lookups, wantLookups)
 	}
 
-	resolved, effects := Apply(next, Event{
-		Kind:   EventAvdNameResolved,
-		Epoch:  s.Epoch,
-		Serial: "emulator-5554",
-		Name:   "Pixel_4",
-	})
+	resolved, effects := Apply(next, Done(lookups[0], Outcome{Name: "Pixel_4"}))
 	if len(effects) != 0 {
 		t.Fatalf("lookup completion effects = %+v", effects)
 	}
@@ -282,12 +334,7 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 		t.Fatalf("lookup not applied: %+v", resolved.Running.names)
 	}
 
-	failed, _ := Apply(next, Event{
-		Kind:   EventAvdNameResolved,
-		Epoch:  s.Epoch,
-		Serial: "emulator-5556",
-		Err:    errors.New("lookup failed"),
-	})
+	failed, _ := Apply(next, Done(lookups[1], Outcome{Err: errors.New("lookup failed")}))
 	if failed.Running.serialFor("Pixel_4") != "" {
 		t.Fatalf("failed lookup must leave serial unmapped: %+v", failed.Running.names)
 	}
@@ -306,9 +353,8 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 	if retried.Running.serialFor("Pixel_4") != "" {
 		t.Fatalf("absent serial mapping should drop: %+v", retried.Running.names)
 	}
-	wantRetry := []Effect{{Kind: EffectLookupAvdName, Epoch: s.Epoch, Serial: "emulator-5556"}}
-	if !reflect.DeepEqual(effects, wantRetry) {
-		t.Fatalf("retry effects = %#v, want %#v", effects, wantRetry)
+	if !reflect.DeepEqual(effects, wantLookups[1:]) {
+		t.Fatalf("retry effects = %#v, want %#v", effects, wantLookups[1:])
 	}
 }
 
@@ -328,36 +374,53 @@ func TestApplyTrackerStatus(t *testing.T) {
 	}
 }
 
-func TestApplyOpDoneMessages(t *testing.T) {
+func TestApplyFailedOperationsSetNotice(t *testing.T) {
+	boot := func(t *testing.T) (State, Effect) {
+		return emit(t, baseState(), command(menu.CmdBoot, "Pixel_4"))
+	}
+	shutdown := func(t *testing.T) (State, Effect) {
+		return emit(t, baseState(), command(menu.CmdShutdown, "emulator-5554"))
+	}
+	deleteRunning := func(t *testing.T) (State, Effect) {
+		return confirmDelete(t, pixel4Running(t), "Pixel_4")
+	}
+	deleteStopped := func(t *testing.T) (State, Effect) {
+		return confirmDelete(t, baseState(), "Pixel_4")
+	}
+	editConfig := func(t *testing.T) (State, Effect) {
+		return emit(t, baseState(), command(menu.CmdEditConfig, ""))
+	}
+	rescan := func(t *testing.T) (State, Effect) {
+		s := baseState()
+		return emit(t, s, Event{Kind: EventRescanTick, Epoch: s.Epoch})
+	}
+
 	cases := []struct {
-		name string
-		op   Op
-		arg  string
-		err  error
-		want string
+		name  string
+		start func(*testing.T) (State, Effect)
+		err   error
+		want  string
 	}{
-		{"launch", OpStart, "Pixel_4", errors.New("exec failed"), "launch Pixel_4: exec failed"},
-		{"launch missing", OpStart, "Pixel_4", testNotFound("emulator binary not found at /sdk/emulator"), "emulator binary not found at /sdk/emulator"},
-		{"shutdown", OpShutdown, "emulator-5554", errors.New("protocol fault"), "shutdown emulator-5554: protocol fault"},
-		{"shutdown missing", OpShutdown, "emulator-5554", testNotFound("adb not found at /sdk/adb"), "adb not found at /sdk/adb"},
-		{"delete stop", OpDeleteStop, "Pixel_4", errors.New("emulator did not shut down"), "delete Pixel_4: emulator did not shut down"},
-		{"delete stop missing", OpDeleteStop, "Pixel_4", testNotFound("adb not found at /sdk/adb"), "adb not found at /sdk/adb"},
-		{"delete files", OpDelete, "Pixel_4", errors.New("permission   denied"), "delete Pixel_4: permission denied"},
-		{"open config", OpEdit, "", errors.New("xdg-open failed"), "open config: xdg-open failed"},
-		{"config path", OpEdit, "", ErrConfigPathUnavailable, "config path unavailable"},
+		{"launch", boot, errors.New("exec failed"), "launch Pixel_4: exec failed"},
+		{"launch missing binary", boot, testNotFound("emulator binary not found at /sdk/emulator"), "emulator binary not found at /sdk/emulator"},
+		{"emulator exits non-zero", boot, errors.New("exit status 1"), "launch Pixel_4: exit status 1"},
+		{"shutdown", shutdown, errors.New("protocol fault"), "shutdown emulator-5554: protocol fault"},
+		{"shutdown missing adb", shutdown, testNotFound("adb not found at /sdk/adb"), "adb not found at /sdk/adb"},
+		{"stop before delete", deleteRunning, errors.New("emulator did not shut down"), "delete Pixel_4: emulator did not shut down"},
+		{"stop before delete missing adb", deleteRunning, testNotFound("adb not found at /sdk/adb"), "adb not found at /sdk/adb"},
+		{"delete files", deleteStopped, errors.New("permission   denied"), "delete Pixel_4: permission denied"},
+		{"open config", editConfig, errors.New("xdg-open failed"), "open config: xdg-open failed"},
+		{"scan", rescan, errors.New("permission denied"), "scan AVDs: permission denied"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := baseState()
-			next, effects := Apply(s, Event{
-				Kind:  EventOpDone,
-				Epoch: s.Epoch,
-				Op:    tc.op,
-				Arg:   tc.arg,
-				Err:   tc.err,
-			})
+			s, effect := tc.start(t)
+			next, effects := Apply(s, Done(effect, Outcome{Err: tc.err}))
 			if next.ErrorText != tc.want {
 				t.Fatalf("notice = %q, want %q", next.ErrorText, tc.want)
+			}
+			if !reflect.DeepEqual(next.Entries, s.Entries) {
+				t.Fatalf("failure changed entries: %+v", next.Entries)
 			}
 			wantEffects := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: tc.want}}
 			if !reflect.DeepEqual(effects, wantEffects) {
@@ -367,111 +430,100 @@ func TestApplyOpDoneMessages(t *testing.T) {
 	}
 }
 
-func TestApplyOpDoneSuccessSequencing(t *testing.T) {
+func TestApplyOutcomesThatChangeNothing(t *testing.T) {
 	s := baseState()
 	s.ErrorText = "old"
 	s.TrackerStatus = "tracker"
 
-	stopDone, effects := Apply(s, Event{
-		Kind:  EventOpDone,
-		Epoch: s.Epoch,
-		Op:    OpDeleteStop,
-		Arg:   "Pixel_4",
-	})
-	wantEntry := avd.Entry{Name: "Pixel_4", INIPath: "/avd/Pixel_4.ini", Dir: "/avd/Pixel_4.avd"}
-	wantDelete := []Effect{{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: wantEntry}}
-	if !reflect.DeepEqual(effects, wantDelete) {
-		t.Fatalf("stop success effects = %#v, want %#v", effects, wantDelete)
+	cases := []struct {
+		name    string
+		effect  Effect
+		outcome Outcome
+	}{
+		{"clean emulator exit", Effect{Kind: EffectLaunchEmulator, Epoch: s.Epoch, Name: "Pixel_4"}, Outcome{}},
+		{"shutdown", Effect{Kind: EffectStopEmulator, Epoch: s.Epoch, Serial: "emulator-5554"}, Outcome{}},
+		{"editor opened", Effect{Kind: EffectOpenEditor, Epoch: s.Epoch, ConfigPath: "/cfg/config.toml"}, Outcome{}},
+		{"copied", Effect{Kind: EffectCopyText, Epoch: s.Epoch, Text: "Pixel_4"}, Outcome{}},
+		{"log write failed", Effect{Kind: EffectLog, Epoch: s.Epoch, Message: "old"}, Outcome{Err: errors.New("disk full")}},
 	}
-	if stopDone.ErrorText != "old" || stopDone.TrackerStatus != "tracker" {
-		t.Fatalf("successful stop should not change notices: %+v", stopDone)
-	}
-
-	_, effects = Apply(s, Event{Kind: EventOpDone, Epoch: s.Epoch, Op: OpDelete, Arg: "Pixel_4"})
-	wantScan := []Effect{{Kind: EffectScanAVDs, Epoch: s.Epoch}}
-	if !reflect.DeepEqual(effects, wantScan) {
-		t.Fatalf("delete success effects = %#v, want %#v", effects, wantScan)
-	}
-
-	start, effects := Apply(s, Event{Kind: EventOpDone, Epoch: s.Epoch, Op: OpStart, Arg: "Pixel_4"})
-	if len(effects) != 0 || start.ErrorText != "old" {
-		t.Fatalf("launch success should do nothing: %+v, %+v", start, effects)
-	}
-
-	edit, effects := Apply(s, Event{Kind: EventOpDone, Epoch: s.Epoch, Op: OpEdit, Arg: "/cfg"})
-	if len(effects) != 0 || edit.ErrorText != "old" {
-		t.Fatalf("edit success should do nothing: %+v, %+v", edit, effects)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next, effects := Apply(s, Done(tc.effect, tc.outcome))
+			if !reflect.DeepEqual(next, s) || len(effects) != 0 {
+				t.Fatalf("got %+v, effects %#v; want no change", next, effects)
+			}
+		})
 	}
 }
 
-func TestApplyOpDeleteStopMissingEntry(t *testing.T) {
-	s := baseState()
-	next, effects := Apply(s, Event{Kind: EventOpDone, Epoch: s.Epoch, Op: OpDeleteStop, Arg: "Gone"})
-	if next.ErrorText != "delete Gone: AVD not found" {
-		t.Fatalf("notice = %q", next.ErrorText)
+func TestApplyConfirmedDeleteOfRunningAVD(t *testing.T) {
+	s := pixel4Running(t)
+	s.ErrorText = "old"
+
+	confirmed, stop := confirmDelete(t, s, "Pixel_4")
+	wantStop := Effect{
+		Kind:    EffectStopEmulator,
+		Epoch:   s.Epoch,
+		ADBPath: "/sdk/platform-tools/adb",
+		Serial:  "emulator-5554",
+		Purpose: StopForDelete,
+		Entry:   pixel4,
 	}
-	if len(effects) != 1 || effects[0].Kind != EffectLog {
-		t.Fatalf("effects = %#v, want log", effects)
+	if !reflect.DeepEqual(stop, wantStop) {
+		t.Fatalf("confirm effect = %#v, want %#v", stop, wantStop)
+	}
+	if confirmed.pendingDelete.name != "" {
+		t.Fatalf("pending not cleared: %+v", confirmed.pendingDelete)
+	}
+
+	stopped, deleteFiles := emit(t, confirmed, Done(stop, Outcome{}))
+	if want := (Effect{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: pixel4}); !reflect.DeepEqual(deleteFiles, want) {
+		t.Fatalf("after stop = %#v, want %#v", deleteFiles, want)
+	}
+
+	deleted, scan := emit(t, stopped, Done(deleteFiles, Outcome{}))
+	if want := (Effect{Kind: EffectScanAVDs, Epoch: s.Epoch, AVDHome: "/home/me/.android/avd"}); !reflect.DeepEqual(scan, want) {
+		t.Fatalf("after delete = %#v, want %#v", scan, want)
+	}
+
+	remaining := []avd.Entry{{Name: "A16_Playstore", INIPath: "/avd/A16_Playstore.ini", Dir: "/avd/A16_Playstore.avd"}}
+	rescanned, effects := Apply(deleted, Done(scan, Outcome{Entries: remaining}))
+	if len(effects) != 0 || !reflect.DeepEqual(rescanned.Entries, remaining) {
+		t.Fatalf("after rescan entries = %+v, effects %#v", rescanned.Entries, effects)
+	}
+	if rescanned.ErrorText != "old" {
+		t.Fatalf("successful delete changed the notice: %q", rescanned.ErrorText)
 	}
 }
 
-func TestApplyScanned(t *testing.T) {
+func TestApplyRescanSortsEntries(t *testing.T) {
 	s := baseState()
+	_, scan := emit(t, s, Event{Kind: EventRescanTick, Epoch: s.Epoch})
+	if want := (Effect{Kind: EffectScanAVDs, Epoch: s.Epoch, AVDHome: "/home/me/.android/avd"}); !reflect.DeepEqual(scan, want) {
+		t.Fatalf("rescan effect = %#v, want %#v", scan, want)
+	}
+
 	unsorted := []avd.Entry{
 		{Name: "Zeta", INIPath: "/avd/Zeta.ini", Dir: "/avd/Zeta.avd"},
 		{Name: "Alpha", INIPath: "/avd/Alpha.ini", Dir: "/avd/Alpha.avd"},
 	}
-	next, effects := Apply(s, Event{Kind: EventScanned, Epoch: s.Epoch, Entries: unsorted})
+	next, effects := Apply(s, Done(scan, Outcome{Entries: unsorted}))
 	if len(effects) != 0 {
 		t.Fatalf("scan success effects = %+v", effects)
 	}
-	wantNames := []string{"Alpha", "Zeta"}
 	gotNames := []string{next.Entries[0].Name, next.Entries[1].Name}
-	if !reflect.DeepEqual(gotNames, wantNames) {
-		t.Fatalf("entries = %v, want %v", gotNames, wantNames)
+	if !reflect.DeepEqual(gotNames, []string{"Alpha", "Zeta"}) {
+		t.Fatalf("entries = %v, want sorted", gotNames)
 	}
 	if unsorted[0].Name != "Zeta" {
 		t.Fatalf("input entries mutated: %+v", unsorted)
-	}
-
-	failed, effects := Apply(s, Event{Kind: EventScanned, Epoch: s.Epoch, Err: errors.New("permission denied")})
-	if failed.ErrorText != "scan AVDs: permission denied" {
-		t.Fatalf("notice = %q", failed.ErrorText)
-	}
-	if !reflect.DeepEqual(failed.Entries, s.Entries) {
-		t.Fatalf("failed scan changed entries: %+v", failed.Entries)
-	}
-	wantLog := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: "scan AVDs: permission denied"}}
-	if !reflect.DeepEqual(effects, wantLog) {
-		t.Fatalf("effects = %#v, want %#v", effects, wantLog)
-	}
-}
-
-func TestApplyEmulatorExited(t *testing.T) {
-	s := baseState()
-	next, effects := Apply(s, Event{
-		Kind:  EventEmulatorExited,
-		Epoch: s.Epoch,
-		Name:  "Pixel_4",
-		Err:   errors.New("exit status 1"),
-	})
-	if next.ErrorText != "launch Pixel_4: exit status 1" {
-		t.Fatalf("notice = %q", next.ErrorText)
-	}
-	if len(effects) != 1 || effects[0].Kind != EffectLog {
-		t.Fatalf("effects = %#v", effects)
-	}
-
-	ignored, effects := Apply(s, Event{Kind: EventEmulatorExited, Epoch: s.Epoch, Name: "Pixel_4"})
-	if ignored.ErrorText != "" || len(effects) != 0 {
-		t.Fatalf("zero exit should be ignored: %+v, %+v", ignored, effects)
 	}
 }
 
 func TestApplyDeleteArmConfirmAndTimerGeneration(t *testing.T) {
 	s := baseState()
 
-	armed, effects := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
+	armed, effects := Apply(s, command(menu.CmdDelete, "Pixel_4"))
 	wantArm := []Effect{{Kind: EffectArmDeleteTimer, Epoch: s.Epoch, Name: "Pixel_4", Gen: 1}}
 	if !reflect.DeepEqual(effects, wantArm) {
 		t.Fatalf("arm effects = %#v, want %#v", effects, wantArm)
@@ -480,12 +532,8 @@ func TestApplyDeleteArmConfirmAndTimerGeneration(t *testing.T) {
 		t.Fatalf("pending = %+v", armed.pendingDelete)
 	}
 
-	confirmed, effects := Apply(armed, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
-	wantDelete := []Effect{{
-		Kind:  EffectDeleteFiles,
-		Epoch: s.Epoch,
-		Entry: avd.Entry{Name: "Pixel_4", INIPath: "/avd/Pixel_4.ini", Dir: "/avd/Pixel_4.avd"},
-	}}
+	confirmed, effects := Apply(armed, command(menu.CmdDelete, "Pixel_4"))
+	wantDelete := []Effect{{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: pixel4}}
 	if !reflect.DeepEqual(effects, wantDelete) {
 		t.Fatalf("confirm effects = %#v, want %#v", effects, wantDelete)
 	}
@@ -493,36 +541,21 @@ func TestApplyDeleteArmConfirmAndTimerGeneration(t *testing.T) {
 		t.Fatalf("confirm should clear pending: %+v", confirmed.pendingDelete)
 	}
 
-	wrongGen, effects := Apply(armed, Event{
-		Kind:  EventDeleteTimerFired,
-		Epoch: s.Epoch,
-		Name:  "Pixel_4",
-		Gen:   0,
-	})
+	wrongGen, effects := Apply(armed, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch, Name: "Pixel_4", Gen: 0})
 	if wrongGen.pendingDelete.name != "Pixel_4" || len(effects) != 0 {
 		t.Fatalf("stale generation cleared pending: %+v", wrongGen)
 	}
-	wrongName, _ := Apply(armed, Event{
-		Kind:  EventDeleteTimerFired,
-		Epoch: s.Epoch,
-		Name:  "A16_Playstore",
-		Gen:   1,
-	})
+	wrongName, _ := Apply(armed, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch, Name: "A16_Playstore", Gen: 1})
 	if wrongName.pendingDelete.name != "Pixel_4" {
 		t.Fatalf("wrong name cleared pending: %+v", wrongName)
 	}
-	expired, effects := Apply(armed, Event{
-		Kind:  EventDeleteTimerFired,
-		Epoch: s.Epoch,
-		Name:  "Pixel_4",
-		Gen:   1,
-	})
+	expired, effects := Apply(armed, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch, Name: "Pixel_4", Gen: 1})
 	if expired.pendingDelete.name != "" || len(effects) != 0 {
 		t.Fatalf("matching timer should clear pending: %+v", expired)
 	}
 
-	booted, _ := Apply(armed, Event{Kind: EventCommand, Cmd: menu.CmdBoot, Arg: "Pixel_4"})
-	rearmed, effects := Apply(booted, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
+	booted, _ := Apply(armed, command(menu.CmdBoot, "Pixel_4"))
+	rearmed, effects := Apply(booted, command(menu.CmdDelete, "Pixel_4"))
 	if rearmed.pendingDelete.gen != 2 {
 		t.Fatalf("re-arm generation = %d, want 2", rearmed.pendingDelete.gen)
 	}
@@ -568,8 +601,7 @@ func TestApplyDeleteGuardRefusesUnknownRunningEmulator(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := baseState()
 			s.Running = tc.running
-			armed, _ := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
-			next, effects := Apply(armed, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
+			next, effect := confirmDelete(t, s, "Pixel_4")
 			want := "delete Pixel_4: cannot confirm while a running emulator's AVD is unknown"
 			if next.ErrorText != want {
 				t.Fatalf("notice = %q, want %q", next.ErrorText, want)
@@ -577,111 +609,49 @@ func TestApplyDeleteGuardRefusesUnknownRunningEmulator(t *testing.T) {
 			if next.pendingDelete.name != "" {
 				t.Fatalf("failed confirm should clear pending: %+v", next.pendingDelete)
 			}
-			wantEffects := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: want}}
-			if !reflect.DeepEqual(effects, wantEffects) {
-				t.Fatalf("effects = %#v, want %#v", effects, wantEffects)
+			if wantLog := (Effect{Kind: EffectLog, Epoch: s.Epoch, Message: want}); !reflect.DeepEqual(effect, wantLog) {
+				t.Fatalf("effect = %#v, want %#v", effect, wantLog)
 			}
 		})
 	}
 }
 
-func TestApplyDeleteRunningSequencing(t *testing.T) {
-	s := baseState()
-	s.Running = running{
-		states: map[string]string{"emulator-5556": "device", "emulator-5554": "device"},
-		names:  map[string]string{"emulator-5556": "Pixel_4", "emulator-5554": "Pixel_4"},
-	}
-	armed, _ := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
-	confirmed, effects := Apply(armed, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
-	wantStop := []Effect{{
-		Kind:   EffectStopEmulator,
-		Epoch:  s.Epoch,
-		Serial: "emulator-5554",
-		Op:     OpDeleteStop,
-		Arg:    "Pixel_4",
-	}}
-	if !reflect.DeepEqual(effects, wantStop) {
-		t.Fatalf("confirm effects = %#v, want %#v", effects, wantStop)
-	}
-	if confirmed.pendingDelete.name != "" {
-		t.Fatalf("pending not cleared: %+v", confirmed.pendingDelete)
-	}
-
-	failedStop, effects := Apply(confirmed, Event{
-		Kind:  EventOpDone,
-		Epoch: s.Epoch,
-		Op:    OpDeleteStop,
-		Arg:   "Pixel_4",
-		Err:   errors.New("emulator did not shut down"),
-	})
-	if failedStop.ErrorText != "delete Pixel_4: emulator did not shut down" {
-		t.Fatalf("notice = %q", failedStop.ErrorText)
-	}
-	if len(effects) != 1 || effects[0].Kind != EffectLog {
-		t.Fatalf("failed stop must not delete files: %#v", effects)
-	}
-}
-
 func TestApplyDeleteMissingEntry(t *testing.T) {
 	s := baseState()
-	armed, _ := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Gone"})
-	next, effects := Apply(armed, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Gone"})
+	next, effect := confirmDelete(t, s, "Gone")
 	if next.ErrorText != "AVD not found: Gone" {
 		t.Fatalf("notice = %q", next.ErrorText)
 	}
-	want := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: "AVD not found: Gone"}}
-	if !reflect.DeepEqual(effects, want) {
-		t.Fatalf("effects = %#v, want %#v", effects, want)
+	if want := (Effect{Kind: EffectLog, Epoch: s.Epoch, Message: "AVD not found: Gone"}); !reflect.DeepEqual(effect, want) {
+		t.Fatalf("effect = %#v, want %#v", effect, want)
 	}
 }
 
 func TestApplyRefreshRestartsDeleteTimerUnderNewEpoch(t *testing.T) {
 	s := baseState()
-	armed, _ := Apply(s, Event{Kind: EventCommand, Cmd: menu.CmdDelete, Arg: "Pixel_4"})
+	armed, _ := Apply(s, command(menu.CmdDelete, "Pixel_4"))
 
-	reloaded, effects := Apply(armed, Event{
-		Kind:  EventEnvLoaded,
-		Epoch: s.Epoch,
-		Env:   baseEnv(),
-	})
+	_, load := emit(t, armed, command(menu.CmdRefresh, ""))
+	reloaded, effects := Apply(armed, Done(load, Outcome{Env: baseEnv()}))
 	if reloaded.pendingDelete.name != "Pixel_4" || reloaded.pendingDelete.gen != 1 {
 		t.Fatalf("pending delete should survive refresh: %+v", reloaded.pendingDelete)
 	}
 	want := []Effect{
-		{Kind: EffectScanAVDs, Epoch: s.Epoch + 1},
-		{Kind: EffectStartTracker, Epoch: s.Epoch + 1, Addr: baseEnv().TrackerAddr},
+		{Kind: EffectScanAVDs, Epoch: s.Epoch + 1, AVDHome: baseEnv().AVDHome},
+		{Kind: EffectStartTracker, Epoch: s.Epoch + 1, ADBPath: baseEnv().SDK.ADBPath, Addr: baseEnv().TrackerAddr},
 		{Kind: EffectArmDeleteTimer, Epoch: s.Epoch + 1, Name: "Pixel_4", Gen: 1},
 	}
 	if !reflect.DeepEqual(effects, want) {
 		t.Fatalf("effects = %#v, want %#v", effects, want)
 	}
 
-	staleTimer, _ := Apply(reloaded, Event{
-		Kind:  EventDeleteTimerFired,
-		Epoch: s.Epoch,
-		Name:  "Pixel_4",
-		Gen:   1,
-	})
+	staleTimer, _ := Apply(reloaded, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch, Name: "Pixel_4", Gen: 1})
 	if staleTimer.pendingDelete.name != "Pixel_4" {
 		t.Fatalf("old-epoch timer cleared pending delete")
 	}
-	freshTimer, _ := Apply(reloaded, Event{
-		Kind:  EventDeleteTimerFired,
-		Epoch: s.Epoch + 1,
-		Name:  "Pixel_4",
-		Gen:   1,
-	})
+	freshTimer, _ := Apply(reloaded, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch + 1, Name: "Pixel_4", Gen: 1})
 	if freshTimer.pendingDelete.name != "" {
 		t.Fatalf("new-epoch timer did not clear pending delete")
-	}
-}
-
-func TestApplyRescanTick(t *testing.T) {
-	s := baseState()
-	_, effects := Apply(s, Event{Kind: EventRescanTick, Epoch: s.Epoch})
-	want := []Effect{{Kind: EffectScanAVDs, Epoch: s.Epoch}}
-	if !reflect.DeepEqual(effects, want) {
-		t.Fatalf("effects = %#v, want %#v", effects, want)
 	}
 }
 
@@ -693,14 +663,17 @@ func TestApplyIgnoresStaleEpoch(t *testing.T) {
 	s.pendingDelete = pendingDelete{name: "Pixel_4", gen: 1}
 	s.Running = running{states: map[string]string{"emulator-5554": "device"}}
 
+	stale := func(kind EffectKind) Effect {
+		return Effect{Kind: kind, Epoch: 4, Serial: "emulator-5554", Name: "Pixel_4"}
+	}
 	events := []Event{
-		{Kind: EventEnvLoaded, Epoch: 4},
+		Done(stale(EffectLoadEnv), Outcome{}),
+		Done(stale(EffectLookupAvdName), Outcome{Name: "Pixel_4"}),
+		Done(stale(EffectStopEmulator), Outcome{Err: errors.New("stale")}),
+		Done(stale(EffectScanAVDs), Outcome{}),
+		Done(stale(EffectLaunchEmulator), Outcome{Err: errors.New("stale")}),
 		{Kind: EventDevicesChanged, Epoch: 4, Devices: []adb.Device{{Serial: "emulator-5556", State: "device"}}},
 		{Kind: EventTrackerStatus, Epoch: 4, Message: "stale"},
-		{Kind: EventAvdNameResolved, Epoch: 4, Serial: "emulator-5554", Name: "Pixel_4"},
-		{Kind: EventOpDone, Epoch: 4, Op: OpShutdown, Arg: "emulator-5554", Err: errors.New("stale")},
-		{Kind: EventScanned, Epoch: 4, Entries: nil},
-		{Kind: EventEmulatorExited, Epoch: 4, Name: "Pixel_4", Err: errors.New("stale")},
 		{Kind: EventDeleteTimerFired, Epoch: 4, Name: "Pixel_4", Gen: 1},
 		{Kind: EventRescanTick, Epoch: 4},
 	}

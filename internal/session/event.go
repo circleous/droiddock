@@ -2,7 +2,6 @@ package session
 
 import (
 	"github.com/circleous/droiddock/internal/adb"
-	"github.com/circleous/droiddock/internal/avd"
 	"github.com/circleous/droiddock/internal/menu"
 )
 
@@ -11,44 +10,31 @@ type EventKind int
 
 const (
 	EventCommand EventKind = iota
-	EventEnvLoaded
+	EventDone
 	EventDevicesChanged
 	EventTrackerStatus
-	EventAvdNameResolved
-	EventOpDone
-	EventScanned
-	EventEmulatorExited
 	EventDeleteTimerFired
 	EventRescanTick
 )
 
-// Op identifies the operation an OpDone completion belongs to.
-type Op string
-
-const (
-	OpStart      Op = "start"
-	OpShutdown   Op = "shutdown"
-	OpDeleteStop Op = "delete-stop"
-	OpDelete     Op = "delete"
-	OpEdit       Op = "edit-config"
-	OpCopy       Op = "copy"
-)
-
-// Event is one tagged input to Apply. Command and RescanTick are the only
-// kinds that do not have to match State.Epoch.
+// Event is one tagged input to Apply. Every kind except Command carries the
+// epoch it belongs to. Done takes the epoch from its Effect.
 type Event struct {
 	Kind  EventKind
 	Epoch uint64
 
-	Cmd     menu.Command
-	Arg     string
-	Env     Env
-	Err     error
-	Op      Op
-	Devices []adb.Device
-	Message string
-	Serial  string
-	Name    string
-	Entries []avd.Entry
-	Gen     uint64
+	Cmd     menu.Command // Command
+	Arg     string       // Command
+	Effect  Effect       // Done
+	Outcome Outcome      // Done
+	Devices []adb.Device // DevicesChanged
+	Message string       // TrackerStatus
+	Name    string       // DeleteTimerFired
+	Gen     uint64       // DeleteTimerFired
+}
+
+// Done reports that effect has run, with its outcome. The adapter attaches
+// only the outcome; Apply decides what it means from the effect itself.
+func Done(effect Effect, outcome Outcome) Event {
+	return Event{Kind: EventDone, Epoch: effect.Epoch, Effect: effect, Outcome: outcome}
 }

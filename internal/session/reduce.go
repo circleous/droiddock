@@ -18,32 +18,20 @@ func Apply(s State, ev Event) (State, []Effect) {
 	switch ev.Kind {
 	case EventCommand:
 		return applyCommand(s, ev)
-	case EventEnvLoaded:
-		return applyEnvLoaded(s, ev)
+	case EventDone:
+		return applyDone(s, ev.Effect, ev.Outcome)
 	case EventDevicesChanged:
 		return applyDevicesChanged(s, ev)
 	case EventTrackerStatus:
 		s.TrackerStatus = ev.Message
 		return s, nil
-	case EventAvdNameResolved:
-		s.Running = s.Running.applyLookup(ev.Serial, ev.Name, ev.Err)
-		return s, nil
-	case EventOpDone:
-		return applyOpDone(s, ev)
-	case EventScanned:
-		return applyScanned(s, ev)
-	case EventEmulatorExited:
-		if ev.Err == nil {
-			return s, nil
-		}
-		return setNotice(s, "launch "+ev.Name+": "+ev.Err.Error())
 	case EventDeleteTimerFired:
 		if s.pendingDelete.name == ev.Name && s.pendingDelete.gen == ev.Gen {
 			s.pendingDelete = pendingDelete{}
 		}
 		return s, nil
 	case EventRescanTick:
-		return s, []Effect{{Kind: EffectScanAVDs, Epoch: s.Epoch}}
+		return s, []Effect{scanEffect(s)}
 	default:
 		return s, nil
 	}
@@ -66,20 +54,21 @@ func applyCommand(s State, ev Event) (State, []Effect) {
 		}
 		flags := append([]string(nil), s.Env.Config.LaunchFlags...)
 		return s, []Effect{{
-			Kind:       EffectLaunchEmulator,
-			Epoch:      s.Epoch,
-			Name:       ev.Arg,
-			Variant:    variant,
-			ExtraFlags: flags,
+			Kind:         EffectLaunchEmulator,
+			Epoch:        s.Epoch,
+			EmulatorPath: s.Env.SDK.EmulatorPath,
+			Name:         ev.Arg,
+			Variant:      variant,
+			ExtraFlags:   flags,
 		}}
 	case menu.CmdShutdown:
 		s.pendingDelete = pendingDelete{}
 		return s, []Effect{{
-			Kind:   EffectStopEmulator,
-			Epoch:  s.Epoch,
-			Serial: ev.Arg,
-			Op:     OpShutdown,
-			Arg:    ev.Arg,
+			Kind:    EffectStopEmulator,
+			Epoch:   s.Epoch,
+			ADBPath: s.Env.SDK.ADBPath,
+			Serial:  ev.Arg,
+			Purpose: StopShutdown,
 		}}
 	case menu.CmdCopyName, menu.CmdCopySerial:
 		return s, []Effect{{Kind: EffectCopyText, Epoch: s.Epoch, Text: ev.Arg}}
@@ -88,7 +77,10 @@ func applyCommand(s State, ev Event) (State, []Effect) {
 	case menu.CmdRefresh:
 		return s, []Effect{{Kind: EffectLoadEnv, Epoch: s.Epoch}}
 	case menu.CmdEditConfig:
-		return s, []Effect{{Kind: EffectOpenEditor, Epoch: s.Epoch}}
+		if s.Env.ConfigPath == "" {
+			return setNotice(s, "config path unavailable")
+		}
+		return s, []Effect{{Kind: EffectOpenEditor, Epoch: s.Epoch, ConfigPath: s.Env.ConfigPath}}
 	default:
 		return s, nil
 	}
@@ -116,36 +108,88 @@ func applyDelete(s State, name string) (State, []Effect) {
 	}
 	if serial := s.Running.serialFor(name); serial != "" {
 		return s, []Effect{{
-			Kind:   EffectStopEmulator,
-			Epoch:  s.Epoch,
-			Serial: serial,
-			Op:     OpDeleteStop,
-			Arg:    name,
+			Kind:    EffectStopEmulator,
+			Epoch:   s.Epoch,
+			ADBPath: s.Env.SDK.ADBPath,
+			Serial:  serial,
+			Purpose: StopForDelete,
+			Entry:   entry,
 		}}
 	}
-	return s, []Effect{{
-		Kind:  EffectDeleteFiles,
-		Epoch: s.Epoch,
-		Entry: entry,
-	}}
+	return s, []Effect{{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: entry}}
 }
 
-func applyEnvLoaded(s State, ev Event) (State, []Effect) {
+// applyDone turns a finished effect and its raw outcome into the next state.
+// Copy and log outcomes fall through to the default and change nothing. A
+// failed log write must not set a Notice, because that Notice would be logged
+// again.
+func applyDone(s State, effect Effect, outcome Outcome) (State, []Effect) {
+	err := outcome.Err
+	switch effect.Kind {
+	case EffectLoadEnv:
+		return applyEnvLoaded(s, outcome.Env, err)
+	case EffectScanAVDs:
+		if err != nil {
+			return setNotice(s, "scan AVDs: "+err.Error())
+		}
+		s.Entries = sortedEntries(outcome.Entries)
+		return s, nil
+	case EffectLookupAvdName:
+		s.Running = s.Running.applyLookup(effect.Serial, outcome.Name, err)
+		return s, nil
+	case EffectLaunchEmulator:
+		return noticeOnError(s, err, "launch "+effect.Name)
+	case EffectStopEmulator:
+		if effect.Purpose == StopForDelete {
+			if err != nil {
+				return noticeOnError(s, err, "delete "+effect.Entry.Name)
+			}
+			return s, []Effect{{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: effect.Entry}}
+		}
+		return noticeOnError(s, err, "shutdown "+effect.Serial)
+	case EffectDeleteFiles:
+		if err != nil {
+			return setNotice(s, "delete "+effect.Entry.Name+": "+err.Error())
+		}
+		return s, []Effect{scanEffect(s)}
+	case EffectOpenEditor:
+		if err != nil {
+			return setNotice(s, "open config: "+err.Error())
+		}
+		return s, nil
+	default:
+		return s, nil
+	}
+}
+
+// noticeOnError reports err under prefix. A missing binary already names
+// itself ("adb not found at …"), so it is shown without the prefix.
+func noticeOnError(s State, err error, prefix string) (State, []Effect) {
+	if err == nil {
+		return s, nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return setNotice(s, err.Error())
+	}
+	return setNotice(s, prefix+": "+err.Error())
+}
+
+func applyEnvLoaded(s State, env Env, err error) (State, []Effect) {
 	s.Epoch++
 	var effects []Effect
-	if ev.Err != nil {
+	if err != nil {
 		var logEffects []Effect
-		s, logEffects = setNotice(s, "config: "+ev.Err.Error())
+		s, logEffects = setNotice(s, "config: "+err.Error())
 		effects = append(effects, logEffects...)
 	} else {
-		s.Env = ev.Env
+		s.Env = env
 	}
 	s.TrackerStatus = ""
 	s.Running = s.Running.withoutResolving()
 
 	effects = append(effects,
-		Effect{Kind: EffectScanAVDs, Epoch: s.Epoch},
-		Effect{Kind: EffectStartTracker, Epoch: s.Epoch, Addr: s.Env.TrackerAddr},
+		scanEffect(s),
+		Effect{Kind: EffectStartTracker, Epoch: s.Epoch, ADBPath: s.Env.SDK.ADBPath, Addr: s.Env.TrackerAddr},
 	)
 	if s.pendingDelete.name != "" {
 		effects = append(effects, Effect{
@@ -165,68 +209,17 @@ func applyDevicesChanged(s State, ev Event) (State, []Effect) {
 	effects := make([]Effect, 0, len(lookups))
 	for _, serial := range lookups {
 		effects = append(effects, Effect{
-			Kind:   EffectLookupAvdName,
-			Epoch:  s.Epoch,
-			Serial: serial,
+			Kind:    EffectLookupAvdName,
+			Epoch:   s.Epoch,
+			ADBPath: s.Env.SDK.ADBPath,
+			Serial:  serial,
 		})
 	}
 	return s, effects
 }
 
-func applyOpDone(s State, ev Event) (State, []Effect) {
-	switch ev.Op {
-	case OpStart:
-		if ev.Err == nil {
-			return s, nil
-		}
-		if errors.Is(ev.Err, fs.ErrNotExist) {
-			return setNotice(s, ev.Err.Error())
-		}
-		return setNotice(s, "launch "+ev.Arg+": "+ev.Err.Error())
-	case OpShutdown:
-		if ev.Err == nil {
-			return s, nil
-		}
-		if errors.Is(ev.Err, fs.ErrNotExist) {
-			return setNotice(s, ev.Err.Error())
-		}
-		return setNotice(s, "shutdown "+ev.Arg+": "+ev.Err.Error())
-	case OpDeleteStop:
-		if ev.Err != nil {
-			if errors.Is(ev.Err, fs.ErrNotExist) {
-				return setNotice(s, ev.Err.Error())
-			}
-			return setNotice(s, "delete "+ev.Arg+": "+ev.Err.Error())
-		}
-		entry, ok := entryByName(s.Entries, ev.Arg)
-		if !ok {
-			return setNotice(s, "delete "+ev.Arg+": AVD not found")
-		}
-		return s, []Effect{{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: entry}}
-	case OpDelete:
-		if ev.Err != nil {
-			return setNotice(s, "delete "+ev.Arg+": "+ev.Err.Error())
-		}
-		return s, []Effect{{Kind: EffectScanAVDs, Epoch: s.Epoch}}
-	case OpEdit:
-		if ev.Err == nil {
-			return s, nil
-		}
-		if errors.Is(ev.Err, ErrConfigPathUnavailable) {
-			return setNotice(s, ev.Err.Error())
-		}
-		return setNotice(s, "open config: "+ev.Err.Error())
-	default:
-		return s, nil
-	}
-}
-
-func applyScanned(s State, ev Event) (State, []Effect) {
-	if ev.Err != nil {
-		return setNotice(s, "scan AVDs: "+ev.Err.Error())
-	}
-	s.Entries = sortedEntries(ev.Entries)
-	return s, nil
+func scanEffect(s State) Effect {
+	return Effect{Kind: EffectScanAVDs, Epoch: s.Epoch, AVDHome: s.Env.AVDHome}
 }
 
 func setNotice(s State, message string) (State, []Effect) {

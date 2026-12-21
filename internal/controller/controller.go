@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -13,54 +12,76 @@ import (
 	"github.com/circleous/droiddock/internal/adb"
 	"github.com/circleous/droiddock/internal/avd"
 	"github.com/circleous/droiddock/internal/config"
-	"github.com/circleous/droiddock/internal/emulator"
+	"github.com/circleous/droiddock/internal/executor"
 	"github.com/circleous/droiddock/internal/menu"
-	"github.com/circleous/droiddock/internal/platform"
 	"github.com/circleous/droiddock/internal/sdk"
 	"github.com/circleous/droiddock/internal/session"
 )
 
-const deleteConfirmTimeout = 8 * time.Second
+const (
+	deleteConfirmTimeout = 8 * time.Second
+	rescanInterval       = 60 * time.Second
+)
+
+// runner runs one run-once effect and returns its outcome.
+type runner interface {
+	Run(session.Effect) session.Outcome
+}
 
 // Controller is the Fyne adapter around the pure session reducer. It owns the
-// event loop, goroutines, timers, tracker loop, effect execution and rendering.
+// event loop, goroutines, timers, the tracker and rendering; effects that run
+// once go to its runner, and every outcome comes back through session.Done.
 type Controller struct {
-	app        fyne.App
-	desktopApp desktop.App
-	clipboard  fyne.Clipboard
-	events     chan session.Event
+	quit     func()
+	setMenu  func(*fyne.Menu) // nil when the platform has no tray
+	executor runner
+	events   chan session.Event
 
 	state    session.State
 	lastHash string
 
-	cfgPath       string
-	logPath       string
+	// spawn runs an effect off the event loop. Tests run it inline.
+	spawn func(func())
+	// track starts following the adb device list until ctx ends, without
+	// blocking. Tests replace it.
+	track func(ctx context.Context, epoch uint64, adbPath, addr string)
+
 	trackerCancel context.CancelFunc
 	deleteTimer   *time.Timer
 }
 
-// New builds a controller, synchronously loads the environment and scans AVDs
-// through the same paths used by effects, and seeds the session state.
+// New builds the controller for a, loads the environment and scans AVDs
+// synchronously, so the first menu is complete before the run loop starts.
 func New(a fyne.App) *Controller {
-	c := &Controller{
-		app:    a,
-		events: make(chan session.Event, 64),
-	}
-	if desktopApp, ok := a.(desktop.App); ok {
-		c.desktopApp = desktopApp
-	}
-	if a != nil {
-		c.clipboard = a.Clipboard()
-	}
-	c.cfgPath, _ = config.Path()
-	c.initLogPath()
-
-	env, envErr := loadEnv()
-	entries, scanErr := avd.List(env.AVDHome)
-	state, effects := session.Initial(env, envErr, entries, scanErr)
-	c.state = state
-	c.execute(state, effects)
+	cfgPath, _ := config.Path()
+	ports := executor.Production(clipboardWriter(a), func() (session.Env, error) {
+		return loadEnv(cfgPath)
+	})
+	c := newController(a.Quit, traySetter(a), executor.Executor{Ports: ports, LogPath: logPath()})
+	c.start()
 	return c
+}
+
+func newController(quit func(), setMenu func(*fyne.Menu), x runner) *Controller {
+	c := &Controller{
+		quit:     quit,
+		setMenu:  setMenu,
+		executor: x,
+		events:   make(chan session.Event, 64),
+		spawn:    func(work func()) { go work() },
+	}
+	c.track = func(ctx context.Context, epoch uint64, adbPath, addr string) {
+		go c.trackLoop(ctx, epoch, adbPath, addr)
+	}
+	return c
+}
+
+func (c *Controller) start() {
+	loaded := c.executor.Run(session.Effect{Kind: session.EffectLoadEnv})
+	scanned := c.executor.Run(session.Effect{Kind: session.EffectScanAVDs, AVDHome: loaded.Env.AVDHome})
+	state, effects := session.Initial(loaded.Env, loaded.Err, scanned.Entries, scanned.Err)
+	c.state = state
+	c.execute(effects)
 }
 
 // Menu builds the initial tray menu before the Fyne run loop starts.
@@ -72,28 +93,29 @@ func (c *Controller) Menu() *fyne.Menu {
 
 // Run starts the tracker and processes events until the app quits.
 func (c *Controller) Run() {
-	c.startTracker(c.state.Env.SDK.ADBPath, c.state.Env.TrackerAddr, c.state.Epoch)
+	c.startTracker(session.Effect{
+		Kind:    session.EffectStartTracker,
+		Epoch:   c.state.Epoch,
+		ADBPath: c.state.Env.SDK.ADBPath,
+		Addr:    c.state.Env.TrackerAddr,
+	})
 
-	ticker := time.NewTicker(60 * time.Second)
+	ticker := time.NewTicker(rescanInterval)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case ev := <-c.events:
 			c.handle(ev)
-			c.refreshMenu()
 		case <-ticker.C:
 			c.handle(session.Event{Kind: session.EventRescanTick, Epoch: c.state.Epoch})
-			c.refreshMenu()
 		}
 	}
 }
 
 func (c *Controller) dispatch(cmd menu.Command, arg string) {
 	if cmd == menu.CmdQuit {
-		if c.app != nil {
-			c.app.Quit()
-		}
+		c.quit()
 		return
 	}
 	c.post(session.Event{Kind: session.EventCommand, Cmd: cmd, Arg: arg})
@@ -112,7 +134,23 @@ func (c *Controller) post(ev session.Event) {
 func (c *Controller) handle(ev session.Event) {
 	next, effects := session.Apply(c.state, ev)
 	c.state = next
-	c.execute(next, effects)
+	c.execute(effects)
+	c.refreshMenu()
+}
+
+func (c *Controller) execute(effects []session.Effect) {
+	for _, effect := range effects {
+		switch effect.Kind {
+		case session.EffectStartTracker:
+			c.startTracker(effect)
+		case session.EffectArmDeleteTimer:
+			c.armDeleteTimer(effect)
+		default:
+			c.spawn(func() {
+				c.post(session.Done(effect, c.executor.Run(effect)))
+			})
+		}
+	}
 }
 
 func (c *Controller) project() ([]menu.Node, string, *fyne.Menu) {
@@ -122,7 +160,7 @@ func (c *Controller) project() ([]menu.Node, string, *fyne.Menu) {
 }
 
 func (c *Controller) refreshMenu() {
-	if c.desktopApp == nil {
+	if c.setMenu == nil {
 		return
 	}
 	_, hash, built := c.project()
@@ -130,154 +168,7 @@ func (c *Controller) refreshMenu() {
 		return
 	}
 	c.lastHash = hash
-	fyne.Do(func() {
-		c.desktopApp.SetSystemTrayMenu(built)
-	})
-}
-
-func loadEnv() (session.Env, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		cfg = config.Config{}
-	}
-	resolvedSDK := sdk.Discover(cfg.AndroidSDKPath, os.Getenv)
-	home, _ := os.UserHomeDir()
-	avdHome := avd.ResolveHome(os.Getenv, home)
-	trackerAddr := adb.ResolveAddr(cfg.ADBServerAddress, cfg.ADBServerPort, os.Getenv)
-	return session.Env{
-		Config:      cfg,
-		SDK:         resolvedSDK,
-		AVDHome:     avdHome,
-		TrackerAddr: trackerAddr,
-	}, err
-}
-
-func (c *Controller) execute(state session.State, effects []session.Effect) {
-	adbPath := state.Env.SDK.ADBPath
-	emulatorPath := state.Env.SDK.EmulatorPath
-	avdHome := state.Env.AVDHome
-
-	for _, effect := range effects {
-		switch effect.Kind {
-		case session.EffectLoadEnv:
-			epoch := effect.Epoch
-			go func() {
-				env, err := loadEnv()
-				c.post(session.Event{
-					Kind:  session.EventEnvLoaded,
-					Epoch: epoch,
-					Env:   env,
-					Err:   err,
-				})
-			}()
-		case session.EffectStartTracker:
-			c.startTracker(adbPath, effect.Addr, effect.Epoch)
-		case session.EffectLookupAvdName:
-			epoch, serial, path := effect.Epoch, effect.Serial, adbPath
-			go func() {
-				name, err := adb.Bridge{ADBPath: path}.AvdName(context.Background(), serial)
-				c.post(session.Event{
-					Kind:   session.EventAvdNameResolved,
-					Epoch:  epoch,
-					Serial: serial,
-					Name:   name,
-					Err:    err,
-				})
-			}()
-		case session.EffectLaunchEmulator:
-			epoch, name, path := effect.Epoch, effect.Name, emulatorPath
-			variant := emulator.Variant(effect.Variant)
-			flags := append([]string(nil), effect.ExtraFlags...)
-			go func() {
-				err := emulator.Launch(path, name, variant, flags, func(exitErr error) {
-					c.post(session.Event{
-						Kind:  session.EventEmulatorExited,
-						Epoch: epoch,
-						Name:  name,
-						Err:   exitErr,
-					})
-				})
-				if err != nil {
-					c.post(session.Event{
-						Kind:  session.EventOpDone,
-						Epoch: epoch,
-						Op:    session.OpStart,
-						Arg:   name,
-						Err:   err,
-					})
-				}
-			}()
-		case session.EffectStopEmulator:
-			epoch, serial, op, arg, path := effect.Epoch, effect.Serial, effect.Op, effect.Arg, adbPath
-			go func() {
-				err := adb.Bridge{ADBPath: path}.Stop(context.Background(), serial)
-				c.post(session.Event{
-					Kind:  session.EventOpDone,
-					Epoch: epoch,
-					Op:    op,
-					Arg:   arg,
-					Err:   err,
-				})
-			}()
-		case session.EffectDeleteFiles:
-			epoch, entry := effect.Epoch, effect.Entry
-			go func() {
-				err := avd.Delete(entry)
-				c.post(session.Event{
-					Kind:  session.EventOpDone,
-					Epoch: epoch,
-					Op:    session.OpDelete,
-					Arg:   entry.Name,
-					Err:   err,
-				})
-			}()
-		case session.EffectScanAVDs:
-			epoch, home := effect.Epoch, avdHome
-			go func() {
-				entries, err := avd.List(home)
-				c.post(session.Event{
-					Kind:    session.EventScanned,
-					Epoch:   epoch,
-					Entries: entries,
-					Err:     err,
-				})
-			}()
-		case session.EffectOpenEditor:
-			epoch, path := effect.Epoch, effect.Path
-			if path == "" {
-				path = c.cfgPath
-			}
-			go func() {
-				var err error
-				if path == "" {
-					err = session.ErrConfigPathUnavailable
-				} else {
-					_, _ = config.Load()
-					err = platform.OpenInEditor(path)
-				}
-				if err != nil {
-					c.post(session.Event{
-						Kind:  session.EventOpDone,
-						Epoch: epoch,
-						Op:    session.OpEdit,
-						Arg:   path,
-						Err:   err,
-					})
-				}
-			}()
-		case session.EffectCopyText:
-			if c.clipboard == nil {
-				continue
-			}
-			text := effect.Text
-			go c.clipboard.SetContent(text)
-		case session.EffectArmDeleteTimer:
-			c.armDeleteTimer(effect)
-		case session.EffectLog:
-			message := effect.Message
-			go c.appendLog(message)
-		}
-	}
+	c.setMenu(built)
 }
 
 func (c *Controller) armDeleteTimer(effect session.Effect) {
@@ -295,13 +186,16 @@ func (c *Controller) armDeleteTimer(effect session.Effect) {
 	})
 }
 
-func (c *Controller) startTracker(adbPath, addr string, epoch uint64) {
+func (c *Controller) startTracker(effect session.Effect) {
 	if c.trackerCancel != nil {
 		c.trackerCancel()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c.trackerCancel = cancel
+	c.track(ctx, effect.Epoch, effect.ADBPath, effect.Addr)
+}
 
+func (c *Controller) trackLoop(ctx context.Context, epoch uint64, adbPath, addr string) {
 	hasADB := regularFile(adbPath)
 	if !hasADB {
 		c.post(session.Event{
@@ -310,11 +204,7 @@ func (c *Controller) startTracker(adbPath, addr string, epoch uint64) {
 			Message: "adb not found - booted state unavailable",
 		})
 	}
-
-	go c.trackLoop(ctx, epoch, addr, adb.Bridge{ADBPath: adbPath}, hasADB)
-}
-
-func (c *Controller) trackLoop(ctx context.Context, epoch uint64, addr string, bridge adb.Bridge, hasADB bool) {
+	bridge := adb.Bridge{ADBPath: adbPath}
 	backoff := 500 * time.Millisecond
 	failures := 0
 
@@ -373,25 +263,52 @@ func regularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (c *Controller) initLogPath() {
-	dir, err := os.UserCacheDir()
+func loadEnv(cfgPath string) (session.Env, error) {
+	cfg, err := config.Load()
 	if err != nil {
-		return
+		cfg = config.Config{}
 	}
-	c.logPath = filepath.Join(dir, "droiddock", "droiddock.log")
+	resolvedSDK := sdk.Discover(cfg.AndroidSDKPath, os.Getenv)
+	home, _ := os.UserHomeDir()
+	avdHome := avd.ResolveHome(os.Getenv, home)
+	trackerAddr := adb.ResolveAddr(cfg.ADBServerAddress, cfg.ADBServerPort, os.Getenv)
+	return session.Env{
+		Config:      cfg,
+		SDK:         resolvedSDK,
+		AVDHome:     avdHome,
+		TrackerAddr: trackerAddr,
+		ConfigPath:  cfgPath,
+	}, err
 }
 
-func (c *Controller) appendLog(message string) {
-	if c.logPath == "" {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(c.logPath), 0o755); err != nil {
-		return
-	}
-	file, err := os.OpenFile(c.logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+func logPath() string {
+	dir, err := os.UserCacheDir()
 	if err != nil {
-		return
+		return ""
 	}
-	defer file.Close()
-	_, _ = fmt.Fprintf(file, "%s %s\n", time.Now().Format(time.RFC3339), message)
+	return filepath.Join(dir, "droiddock", "droiddock.log")
+}
+
+// traySetter returns how to replace the tray menu, or nil without a tray. Fyne
+// requires the tray to be changed on the main thread.
+func traySetter(a fyne.App) func(*fyne.Menu) {
+	desk, ok := a.(desktop.App)
+	if !ok {
+		return nil
+	}
+	return func(m *fyne.Menu) {
+		fyne.Do(func() { desk.SetSystemTrayMenu(m) })
+	}
+}
+
+// clipboardWriter copies text on the main thread, where Fyne's GLFW clipboard
+// must be used, and waits so the executor reports a finished copy.
+func clipboardWriter(a fyne.App) func(string) {
+	clip := a.Clipboard()
+	if clip == nil {
+		return func(string) {}
+	}
+	return func(text string) {
+		fyne.DoAndWait(func() { clip.SetContent(text) })
+	}
 }

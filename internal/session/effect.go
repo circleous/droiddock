@@ -1,14 +1,8 @@
 package session
 
 import (
-	"errors"
-
 	"github.com/circleous/droiddock/internal/avd"
 )
-
-// ErrConfigPathUnavailable is returned by the adapter when no config path
-// could be resolved.
-var ErrConfigPathUnavailable = errors.New("config path unavailable")
 
 // Variant is how an AVD is launched.
 type Variant string
@@ -17,6 +11,17 @@ const (
 	VariantBoot     Variant = ""
 	VariantColdBoot Variant = "cold-boot"
 	VariantNoAudio  Variant = "no-audio"
+)
+
+// StopPurpose says why an emulator is being stopped, which decides what its
+// completion leads to.
+type StopPurpose int
+
+const (
+	StopShutdown StopPurpose = iota
+	// StopForDelete is the first half of a confirmed delete: the AVD in
+	// Effect.Entry is removed once the emulator has stopped.
+	StopForDelete
 )
 
 // EffectKind identifies work the controller adapter must perform.
@@ -36,22 +41,33 @@ const (
 	EffectLog
 )
 
-// Effect is one tagged side effect emitted by Apply. The adapter executes it
-// off the event loop and reports asynchronous results back as Events.
+// Effect is one tagged side effect emitted by Apply. It carries every input its
+// I/O needs, copied from the Session when it was emitted, so running it never
+// reads State. Run-once effects are reported back with Done.
 type Effect struct {
 	Kind  EffectKind
 	Epoch uint64
 
-	Addr       string
-	Serial     string
-	Name       string
-	Variant    Variant
-	ExtraFlags []string
-	Entry      avd.Entry
-	Path       string
-	Text       string
-	Gen        uint64
-	Message    string
-	Op         Op
-	Arg        string
+	ADBPath      string      // StartTracker, LookupAvdName, StopEmulator
+	EmulatorPath string      // LaunchEmulator
+	AVDHome      string      // ScanAVDs
+	ConfigPath   string      // OpenEditor
+	Addr         string      // StartTracker
+	Serial       string      // LookupAvdName, StopEmulator
+	Name         string      // LaunchEmulator, ArmDeleteTimer
+	Variant      Variant     // LaunchEmulator
+	ExtraFlags   []string    // LaunchEmulator
+	Purpose      StopPurpose // StopEmulator
+	Entry        avd.Entry   // DeleteFiles, StopEmulator for a delete
+	Text         string      // CopyText
+	Gen          uint64      // ArmDeleteTimer
+	Message      string      // Log
+}
+
+// Outcome is the raw result of running one Effect.
+type Outcome struct {
+	Err     error
+	Name    string      // LookupAvdName
+	Entries []avd.Entry // ScanAVDs
+	Env     Env         // LoadEnv
 }

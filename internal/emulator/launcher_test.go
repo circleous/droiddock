@@ -3,7 +3,11 @@ package emulator
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -47,9 +51,7 @@ func TestLaunchArgs(t *testing.T) {
 }
 
 func TestLaunchMissingBinary(t *testing.T) {
-	err := Launch("/definitely/not/emulator", "Pixel_4", VariantBoot, nil, func(error) {
-		t.Fatal("onExit must not be called when start fails")
-	})
+	err := Launch("/definitely/not/emulator", "Pixel_4", VariantBoot, nil)
 	if err == nil {
 		t.Fatal("expected missing emulator error")
 	}
@@ -58,5 +60,31 @@ func TestLaunchMissingBinary(t *testing.T) {
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing error should match fs.ErrNotExist: %v", err)
+	}
+}
+
+func TestLaunchWaitsForExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell script as the emulator")
+	}
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	script := filepath.Join(dir, "emulator")
+	body := "#!/bin/sh\necho \"$@\" > " + argsFile + "\nexit 3\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Launch(script, "Pixel_4", VariantColdBoot, []string{"-no-boot-anim"})
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 {
+		t.Fatalf("Launch() error = %v, want exit status 3", err)
+	}
+	got, readErr := os.ReadFile(argsFile)
+	if readErr != nil {
+		t.Fatalf("emulator did not run before Launch returned: %v", readErr)
+	}
+	if string(got) != "@Pixel_4 -no-snapshot -no-boot-anim\n" {
+		t.Fatalf("emulator args = %q", got)
 	}
 }

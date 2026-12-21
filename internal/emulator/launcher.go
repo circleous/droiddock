@@ -42,14 +42,15 @@ func LaunchArgs(avdName string, variant Variant, extraFlags []string) []string {
 	return append(args, extraFlags...)
 }
 
-// Launch starts an emulator for avdName without blocking the caller. A
-// non-zero exit is reported to onExit; a missing binary is an operation error.
-func Launch(emulatorPath, avdName string, variant Variant, extraFlags []string, onExit func(error)) error {
+// Launch starts an emulator for avdName and waits for it to exit. The
+// emulator runs in its own session, so it outlives DroidDock. A missing binary
+// or failed start returns at once; a non-zero exit returns when the emulator
+// exits.
+func Launch(emulatorPath, avdName string, variant Variant, extraFlags []string) error {
 	if !isRegularFile(emulatorPath) {
 		return &notFoundError{path: emulatorPath}
 	}
-	args := LaunchArgs(avdName, variant, extraFlags)
-	return platform.StartDetached(emulatorPath, args, onExit)
+	return platform.RunDetached(emulatorPath, LaunchArgs(avdName, variant, extraFlags))
 }
 
 func isRegularFile(path string) bool {

@@ -44,10 +44,7 @@ func Load() (Config, error) {
 
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return Config{}, err
-		}
-		if err := os.WriteFile(path, []byte(defaultContents), 0o644); err != nil {
+		if err := EnsureFile(path); err != nil {
 			return Config{}, err
 		}
 		return Config{}, nil
@@ -61,6 +58,18 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// EnsureFile writes the default config to path unless a file is already there.
+func EnsureFile(path string) error {
+	_, err := os.Stat(path)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(defaultContents), 0o644)
 }
 
 // Save writes cfg to the config file.

@@ -92,3 +92,25 @@ func TestLoadMalformed(t *testing.T) {
 		t.Fatalf("config path = %q, want config.toml", path)
 	}
 }
+
+func TestEnsureFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "config.toml")
+	if err := EnsureFile(path); err != nil {
+		t.Fatalf("EnsureFile() error = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != defaultContents {
+		t.Fatalf("default file = %q, %v", data, err)
+	}
+
+	if err := os.WriteFile(path, []byte("androidSDKPath = \"/mine\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureFile(path); err != nil {
+		t.Fatalf("EnsureFile() on existing file error = %v", err)
+	}
+	data, _ = os.ReadFile(path)
+	if string(data) != "androidSDKPath = \"/mine\"\n" {
+		t.Fatalf("EnsureFile overwrote an existing file: %q", data)
+	}
+}

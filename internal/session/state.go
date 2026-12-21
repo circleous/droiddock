@@ -14,6 +14,7 @@ type Env struct {
 	SDK         sdk.SDK
 	AVDHome     string
 	TrackerAddr string
+	ConfigPath  string
 }
 
 type pendingDelete struct {

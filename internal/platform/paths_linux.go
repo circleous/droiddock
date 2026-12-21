@@ -22,5 +22,5 @@ func exeSuffix() string {
 
 // OpenInEditor opens p with the user's default text editor.
 func OpenInEditor(p string) error {
-	return StartDetached("xdg-open", []string{p}, nil)
+	return StartDetached("xdg-open", []string{p})
 }
