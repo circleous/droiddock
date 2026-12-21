@@ -17,11 +17,11 @@ const (
 	EventRescanTick
 )
 
-// Event is one tagged input to Apply. Every kind except Command carries the
-// epoch it belongs to. Done takes the epoch from its Effect.
+// Event is one tagged input to Apply. Apply drops an event that arrives too
+// late to apply: see stale for the rule for each kind.
 type Event struct {
 	Kind  EventKind
-	Epoch uint64
+	Epoch uint64 // DevicesChanged, TrackerStatus
 
 	Cmd     menu.Command // Command
 	Arg     string       // Command
@@ -36,5 +36,5 @@ type Event struct {
 // Done reports that effect has run, with its outcome. The adapter attaches
 // only the outcome; Apply decides what it means from the effect itself.
 func Done(effect Effect, outcome Outcome) Event {
-	return Event{Kind: EventDone, Epoch: effect.Epoch, Effect: effect, Outcome: outcome}
+	return Event{Kind: EventDone, Effect: effect, Outcome: outcome}
 }

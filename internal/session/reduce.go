@@ -11,7 +11,7 @@ import (
 // Apply is the only place session state changes. It takes the current state
 // and one event and returns the next state plus effects for the adapter.
 func Apply(s State, ev Event) (State, []Effect) {
-	if ev.Kind != EventCommand && ev.Epoch != s.Epoch {
+	if stale(s, ev) {
 		return s, nil
 	}
 
@@ -34,6 +34,34 @@ func Apply(s State, ev Event) (State, []Effect) {
 		return s, []Effect{scanEffect(s)}
 	default:
 		return s, nil
+	}
+}
+
+// stale reports whether ev arrived too late to apply.
+//
+// Results that depend on the Environment belong to the epoch they were issued
+// in, and a Refresh now ends that epoch. These are scans, name lookups,
+// refresh results and Tracker reports. A scan of the previous AVD home would
+// otherwise replace the AVD list, and a name lookup belongs to the previous
+// Tracker connection.
+//
+// Operation results report something that already happened, and each Effect
+// carries everything its next step needs, so they always apply. A Delete
+// confirmation timer is matched by its generation, which never repeats within
+// a Session. Commands and rescans are never stale.
+func stale(s State, ev Event) bool {
+	switch ev.Kind {
+	case EventDone:
+		switch ev.Effect.Kind {
+		case EffectLoadEnv, EffectScanAVDs, EffectLookupAvdName:
+			return ev.Effect.Epoch != s.Epoch
+		default:
+			return false
+		}
+	case EventDevicesChanged, EventTrackerStatus:
+		return ev.Epoch != s.Epoch
+	default:
+		return false
 	}
 }
 
@@ -187,19 +215,10 @@ func applyEnvLoaded(s State, env Env, err error) (State, []Effect) {
 	s.TrackerStatus = ""
 	s.Running = s.Running.withoutResolving()
 
-	effects = append(effects,
+	return s, append(effects,
 		scanEffect(s),
 		Effect{Kind: EffectStartTracker, Epoch: s.Epoch, ADBPath: s.Env.SDK.ADBPath, Addr: s.Env.TrackerAddr},
 	)
-	if s.pendingDelete.name != "" {
-		effects = append(effects, Effect{
-			Kind:  EffectArmDeleteTimer,
-			Epoch: s.Epoch,
-			Name:  s.pendingDelete.name,
-			Gen:   s.pendingDelete.gen,
-		})
-	}
-	return s, effects
 }
 
 func applyDevicesChanged(s State, ev Event) (State, []Effect) {

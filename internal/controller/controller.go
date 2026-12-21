@@ -108,7 +108,7 @@ func (c *Controller) Run() {
 		case ev := <-c.events:
 			c.handle(ev)
 		case <-ticker.C:
-			c.handle(session.Event{Kind: session.EventRescanTick, Epoch: c.state.Epoch})
+			c.handle(session.Event{Kind: session.EventRescanTick})
 		}
 	}
 }
@@ -175,14 +175,9 @@ func (c *Controller) armDeleteTimer(effect session.Effect) {
 	if c.deleteTimer != nil {
 		c.deleteTimer.Stop()
 	}
-	epoch, name, gen := effect.Epoch, effect.Name, effect.Gen
+	name, gen := effect.Name, effect.Gen
 	c.deleteTimer = time.AfterFunc(deleteConfirmTimeout, func() {
-		c.post(session.Event{
-			Kind:  session.EventDeleteTimerFired,
-			Epoch: epoch,
-			Name:  name,
-			Gen:   gen,
-		})
+		c.post(session.Event{Kind: session.EventDeleteTimerFired, Name: name, Gen: gen})
 	})
 }
 

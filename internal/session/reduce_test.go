@@ -247,10 +247,13 @@ func TestApplyRefreshAppliesLoadedEnvironment(t *testing.T) {
 		t.Fatalf("existing mapping should survive tracker restart: %+v", next.Running.names)
 	}
 
+	if next.pendingDelete != s.pendingDelete {
+		t.Fatalf("refresh changed the Delete confirmation: %+v", next.pendingDelete)
+	}
+
 	wantEffects := []Effect{
 		{Kind: EffectScanAVDs, Epoch: 3, AVDHome: "/other/avd"},
 		{Kind: EffectStartTracker, Epoch: 3, ADBPath: "/other/sdk/adb", Addr: "10.0.0.2:5038"},
-		{Kind: EffectArmDeleteTimer, Epoch: 3, Name: "Pixel_4", Gen: 4},
 	}
 	if !reflect.DeepEqual(effects, wantEffects) {
 		t.Fatalf("effects = %#v, want %#v", effects, wantEffects)
@@ -627,64 +630,103 @@ func TestApplyDeleteMissingEntry(t *testing.T) {
 	}
 }
 
-func TestApplyRefreshRestartsDeleteTimerUnderNewEpoch(t *testing.T) {
+func TestApplyDeleteTimerMatchesByGenerationAcrossRefresh(t *testing.T) {
 	s := baseState()
 	armed, _ := Apply(s, command(menu.CmdDelete, "Pixel_4"))
 
 	_, load := emit(t, armed, command(menu.CmdRefresh, ""))
-	reloaded, effects := Apply(armed, Done(load, Outcome{Env: baseEnv()}))
-	if reloaded.pendingDelete.name != "Pixel_4" || reloaded.pendingDelete.gen != 1 {
-		t.Fatalf("pending delete should survive refresh: %+v", reloaded.pendingDelete)
-	}
-	want := []Effect{
-		{Kind: EffectScanAVDs, Epoch: s.Epoch + 1, AVDHome: baseEnv().AVDHome},
-		{Kind: EffectStartTracker, Epoch: s.Epoch + 1, ADBPath: baseEnv().SDK.ADBPath, Addr: baseEnv().TrackerAddr},
-		{Kind: EffectArmDeleteTimer, Epoch: s.Epoch + 1, Name: "Pixel_4", Gen: 1},
-	}
-	if !reflect.DeepEqual(effects, want) {
-		t.Fatalf("effects = %#v, want %#v", effects, want)
+	reloaded, _ := Apply(armed, Done(load, Outcome{Env: baseEnv()}))
+	if reloaded.Epoch == armed.Epoch || reloaded.pendingDelete.name != "Pixel_4" {
+		t.Fatalf("setup: refresh = epoch %d, pending %+v", reloaded.Epoch, reloaded.pendingDelete)
 	}
 
-	staleTimer, _ := Apply(reloaded, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch, Name: "Pixel_4", Gen: 1})
-	if staleTimer.pendingDelete.name != "Pixel_4" {
-		t.Fatalf("old-epoch timer cleared pending delete")
-	}
-	freshTimer, _ := Apply(reloaded, Event{Kind: EventDeleteTimerFired, Epoch: s.Epoch + 1, Name: "Pixel_4", Gen: 1})
-	if freshTimer.pendingDelete.name != "" {
-		t.Fatalf("new-epoch timer did not clear pending delete")
+	expired, effects := Apply(reloaded, Event{Kind: EventDeleteTimerFired, Name: "Pixel_4", Gen: 1})
+	if expired.pendingDelete.name != "" || len(effects) != 0 {
+		t.Fatalf("timer armed before the refresh must still expire: %+v", expired.pendingDelete)
 	}
 }
 
-func TestApplyIgnoresStaleEpoch(t *testing.T) {
+func TestApplyRefreshDuringDeleteStillDeletes(t *testing.T) {
+	s := pixel4Running(t)
+	confirmed, stop := confirmDelete(t, s, "Pixel_4")
+
+	_, load := emit(t, confirmed, command(menu.CmdRefresh, ""))
+	moved := baseEnv()
+	moved.AVDHome = "/moved/avd"
+	refreshed, _ := Apply(confirmed, Done(load, Outcome{Env: moved}))
+
+	stopped, deleteFiles := emit(t, refreshed, Done(stop, Outcome{}))
+	if deleteFiles.Kind != EffectDeleteFiles || deleteFiles.Entry != pixel4 {
+		t.Fatalf("stop result after a refresh = %#v, want the confirmed AVD deleted", deleteFiles)
+	}
+	_, scan := emit(t, stopped, Done(deleteFiles, Outcome{}))
+	if want := (Effect{Kind: EffectScanAVDs, Epoch: refreshed.Epoch, AVDHome: "/moved/avd"}); !reflect.DeepEqual(scan, want) {
+		t.Fatalf("after delete = %#v, want %#v", scan, want)
+	}
+}
+
+func TestApplyDropsEnvironmentResultsFromAnEarlierEpoch(t *testing.T) {
 	s := baseState()
 	s.Epoch = 5
 	s.TrackerStatus = "keep"
 	s.ErrorText = "keep error"
-	s.pendingDelete = pendingDelete{name: "Pixel_4", gen: 1}
 	s.Running = running{states: map[string]string{"emulator-5554": "device"}}
 
-	stale := func(kind EffectKind) Effect {
-		return Effect{Kind: kind, Epoch: 4, Serial: "emulator-5554", Name: "Pixel_4"}
+	old := func(kind EffectKind) Effect {
+		return Effect{Kind: kind, Epoch: 4, Serial: "emulator-5554"}
 	}
 	events := []Event{
-		Done(stale(EffectLoadEnv), Outcome{}),
-		Done(stale(EffectLookupAvdName), Outcome{Name: "Pixel_4"}),
-		Done(stale(EffectStopEmulator), Outcome{Err: errors.New("stale")}),
-		Done(stale(EffectScanAVDs), Outcome{}),
-		Done(stale(EffectLaunchEmulator), Outcome{Err: errors.New("stale")}),
+		Done(old(EffectLoadEnv), Outcome{Env: Env{AVDHome: "/stale"}}),
+		Done(old(EffectScanAVDs), Outcome{}),
+		Done(old(EffectLookupAvdName), Outcome{Name: "Pixel_4"}),
 		{Kind: EventDevicesChanged, Epoch: 4, Devices: []adb.Device{{Serial: "emulator-5556", State: "device"}}},
 		{Kind: EventTrackerStatus, Epoch: 4, Message: "stale"},
-		{Kind: EventDeleteTimerFired, Epoch: 4, Name: "Pixel_4", Gen: 1},
-		{Kind: EventRescanTick, Epoch: 4},
 	}
 	for _, ev := range events {
 		next, effects := Apply(s, ev)
-		if !reflect.DeepEqual(next, s) {
-			t.Fatalf("stale event %+v changed state:\n got %+v\nwant %+v", ev, next, s)
+		if !reflect.DeepEqual(next, s) || len(effects) != 0 {
+			t.Fatalf("stale %+v applied: state %+v, effects %#v", ev, next, effects)
 		}
-		if len(effects) != 0 {
-			t.Fatalf("stale event %+v emitted effects %+v", ev, effects)
-		}
+	}
+}
+
+func TestApplyAcceptsOperationResultsFromAnEarlierEpoch(t *testing.T) {
+	s := baseState()
+	s.Epoch = 5
+	failed := Outcome{Err: errors.New("boom")}
+
+	cases := []struct {
+		name   string
+		effect Effect
+		want   string
+	}{
+		{"launch", Effect{Kind: EffectLaunchEmulator, Epoch: 4, Name: "Pixel_4"}, "launch Pixel_4: boom"},
+		{"shutdown", Effect{Kind: EffectStopEmulator, Epoch: 4, Serial: "emulator-5554"}, "shutdown emulator-5554: boom"},
+		{"stop before delete", Effect{Kind: EffectStopEmulator, Epoch: 4, Purpose: StopForDelete, Entry: pixel4}, "delete Pixel_4: boom"},
+		{"delete files", Effect{Kind: EffectDeleteFiles, Epoch: 4, Entry: pixel4}, "delete Pixel_4: boom"},
+		{"open config", Effect{Kind: EffectOpenEditor, Epoch: 4}, "open config: boom"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			next, _ := Apply(s, Done(tc.effect, failed))
+			if next.ErrorText != tc.want {
+				t.Fatalf("notice = %q, want %q", next.ErrorText, tc.want)
+			}
+		})
+	}
+}
+
+func TestApplyCommandsAndRescansAreNeverStale(t *testing.T) {
+	s := baseState()
+	s.Epoch = 5
+
+	_, effects := Apply(s, Event{Kind: EventRescanTick, Epoch: 4})
+	if want := []Effect{scanEffect(s)}; !reflect.DeepEqual(effects, want) {
+		t.Fatalf("rescan effects = %#v, want %#v", effects, want)
+	}
+	_, effects = Apply(s, Event{Kind: EventCommand, Epoch: 4, Cmd: menu.CmdRefresh})
+	if len(effects) != 1 || effects[0].Kind != EffectLoadEnv {
+		t.Fatalf("command effects = %#v", effects)
 	}
 }
 
