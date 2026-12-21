@@ -14,26 +14,24 @@ import (
 	"github.com/circleous/droiddock/internal/avd"
 	"github.com/circleous/droiddock/internal/config"
 	"github.com/circleous/droiddock/internal/emulator"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/platform"
 	"github.com/circleous/droiddock/internal/session"
 )
 
 // Ports are the dependencies that cannot run inside a test: the adb and
-// emulator programs, the desktop editor and clipboard, and the process
-// environment.
+// emulator programs, and the desktop editor and clipboard.
 type Ports struct {
 	AvdName    func(adbPath, serial string) (string, error)
 	Stop       func(adbPath, serial string) error
 	Launch     func(emulatorPath, avdName string, variant emulator.Variant, extraFlags []string) error
 	OpenEditor func(path string) error
 	Copy       func(text string)
-	LoadEnv    func() (session.Env, error)
 }
 
-// Production wires the real adb, emulator and editor. The clipboard and
-// environment loading come from the caller, which owns the GUI and the
-// process.
-func Production(copyText func(string), loadEnv func() (session.Env, error)) Ports {
+// Production wires the real adb, emulator and editor. The clipboard comes
+// from the caller, which owns the GUI.
+func Production(copyText func(string)) Ports {
 	return Ports{
 		AvdName: func(adbPath, serial string) (string, error) {
 			return adb.Bridge{ADBPath: adbPath}.AvdName(context.Background(), serial)
@@ -44,15 +42,15 @@ func Production(copyText func(string), loadEnv func() (session.Env, error)) Port
 		Launch:     emulator.Launch,
 		OpenEditor: platform.OpenInEditor,
 		Copy:       copyText,
-		LoadEnv:    loadEnv,
 	}
 }
 
-// Executor runs run-once effects. Run is safe to call concurrently. AVD files
-// and the log file are used directly instead of through Ports, because tests
-// can point them at a temp directory.
+// Executor runs run-once effects. Run is safe to call concurrently. The
+// config file, AVD files and the log file are used directly instead of
+// through Ports, because tests can point them at a temp directory.
 type Executor struct {
 	Ports   Ports
+	Inputs  environment.Inputs
 	LogPath string // empty disables logging
 }
 
@@ -62,7 +60,7 @@ type Executor struct {
 func (x Executor) Run(effect session.Effect) session.Outcome {
 	switch effect.Kind {
 	case session.EffectLoadEnv:
-		env, err := x.Ports.LoadEnv()
+		env, err := environment.Load(x.Inputs)
 		return session.Outcome{Env: env, Err: err}
 	case session.EffectLookupAvdName:
 		name, err := x.Ports.AvdName(effect.ADBPath, effect.Serial)

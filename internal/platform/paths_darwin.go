@@ -3,14 +3,13 @@
 package platform
 
 import (
-	"os"
 	"path/filepath"
 )
 
-// DefaultSDKRoot is the conventional Android SDK location on macOS.
-func DefaultSDKRoot() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+// DefaultSDKRoot is the conventional Android SDK location on macOS, or ""
+// when the user home directory is unknown.
+func DefaultSDKRoot(home string, _ func(string) string) string {
+	if home == "" {
 		return ""
 	}
 	return filepath.Join(home, "Library", "Android", "sdk")

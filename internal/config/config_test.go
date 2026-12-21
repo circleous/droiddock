@@ -8,25 +8,10 @@ import (
 	"testing"
 )
 
-func isolate(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("USERPROFILE", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("AppData", dir)
-}
-
 func TestLoadCreatesDefaultFile(t *testing.T) {
-	isolate(t)
+	path := PathIn(t.TempDir())
 
-	path, err := Path()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = os.RemoveAll(filepath.Dir(path))
-
-	cfg, err := Load()
+	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -45,22 +30,26 @@ func TestLoadCreatesDefaultFile(t *testing.T) {
 	}
 }
 
-func TestSaveLoadRoundtrip(t *testing.T) {
-	isolate(t)
+func TestLoadReadsValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	contents := `androidSDKPath = "/custom/sdk"
+launchFlags = ["-no-boot-anim", "-gpu", "swiftshader"]
+adbServerAddress = "10.0.0.2"
+adbServerPort = 5038
+`
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
 	want := Config{
 		AndroidSDKPath:   "/custom/sdk",
 		LaunchFlags:      []string{"-no-boot-anim", "-gpu", "swiftshader"},
 		ADBServerAddress: "10.0.0.2",
 		ADBServerPort:    5038,
-	}
-	if err := Save(want); err != nil {
-		t.Fatalf("Save() error = %v", err)
-	}
-
-	got, err := Load()
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Load() = %+v, want %+v", got, want)
@@ -68,28 +57,23 @@ func TestSaveLoadRoundtrip(t *testing.T) {
 }
 
 func TestLoadMalformed(t *testing.T) {
-	isolate(t)
-
-	path, err := Path()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte("{not toml"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = Load()
+	_, err := Load(path)
 	if err == nil {
 		t.Fatal("Load() = nil error, want parse error")
 	}
-	if !strings.Contains(err.Error(), path) {
-		t.Fatalf("error %q does not mention config path %q", err, path)
+	if !strings.HasPrefix(err.Error(), "parse config "+path+":") {
+		t.Fatalf("error %q does not name config path %q", err, path)
 	}
-	if !strings.HasSuffix(path, filepath.Join("droiddock", "config.toml")) {
-		t.Fatalf("config path = %q, want config.toml", path)
+}
+
+func TestPathIn(t *testing.T) {
+	if got := PathIn("/home/me/.config"); got != filepath.Join("/home/me/.config", "droiddock", "config.toml") {
+		t.Fatalf("PathIn() = %q", got)
 	}
 }
 

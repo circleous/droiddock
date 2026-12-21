@@ -8,9 +8,8 @@ import (
 
 	"github.com/circleous/droiddock/internal/adb"
 	"github.com/circleous/droiddock/internal/avd"
-	"github.com/circleous/droiddock/internal/config"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/menu"
-	"github.com/circleous/droiddock/internal/sdk"
 )
 
 type testNotFound string
@@ -20,16 +19,15 @@ func (e testNotFound) Is(target error) bool {
 	return target == fs.ErrNotExist
 }
 
-func baseEnv() Env {
-	return Env{
-		Config: config.Config{
-			AndroidSDKPath: "/sdk",
-			LaunchFlags:    []string{"-no-boot-anim"},
-		},
-		SDK:         sdk.SDK{Root: "/sdk", ADBPath: "/sdk/platform-tools/adb", EmulatorPath: "/sdk/emulator/emulator"},
-		AVDHome:     "/home/me/.android/avd",
-		TrackerAddr: "127.0.0.1:5037",
-		ConfigPath:  "/cfg/config.toml",
+func baseEnv() environment.Env {
+	return environment.Env{
+		SDKRoot:       "/sdk",
+		ADBPath:       "/sdk/platform-tools/adb",
+		EmulatorPath:  "/sdk/emulator/emulator",
+		AVDHome:       "/home/me/.android/avd",
+		ADBServerAddr: "127.0.0.1:5037",
+		LaunchFlags:   []string{"-no-boot-anim"},
+		ConfigPath:    "/cfg/config.toml",
 	}
 }
 
@@ -137,8 +135,8 @@ func TestApplyBootVariantsClearPendingAndEmitLaunch(t *testing.T) {
 				t.Fatalf("effects = %#v, want %#v", effects, want)
 			}
 			effects[0].ExtraFlags[0] = "mutated"
-			if !reflect.DeepEqual(next.Env.Config.LaunchFlags, []string{"-no-boot-anim"}) {
-				t.Fatalf("launch flags shared with the effect: %v", next.Env.Config.LaunchFlags)
+			if !reflect.DeepEqual(next.Env.LaunchFlags, []string{"-no-boot-anim"}) {
+				t.Fatalf("launch flags shared with the effect: %v", next.Env.LaunchFlags)
 			}
 		})
 	}
@@ -218,12 +216,14 @@ func TestApplyRefreshAppliesLoadedEnvironment(t *testing.T) {
 	}
 	s.pendingDelete = pendingDelete{name: "Pixel_4", gen: 4}
 
-	newEnv := Env{
-		Config:      config.Config{AndroidSDKPath: "/other/sdk", LaunchFlags: []string{"-gpu", "swiftshader"}},
-		SDK:         sdk.SDK{Root: "/other/sdk", ADBPath: "/other/sdk/adb", EmulatorPath: "/other/sdk/emulator"},
-		AVDHome:     "/other/avd",
-		TrackerAddr: "10.0.0.2:5038",
-		ConfigPath:  "/cfg/config.toml",
+	newEnv := environment.Env{
+		SDKRoot:       "/other/sdk",
+		ADBPath:       "/other/sdk/adb",
+		EmulatorPath:  "/other/sdk/emulator",
+		AVDHome:       "/other/avd",
+		ADBServerAddr: "10.0.0.2:5038",
+		LaunchFlags:   []string{"-gpu", "swiftshader"},
+		ConfigPath:    "/cfg/config.toml",
 	}
 	_, load := emit(t, s, command(menu.CmdRefresh, ""))
 	next, effects := Apply(s, Done(load, Outcome{Env: newEnv}))
@@ -274,7 +274,7 @@ func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 
 	_, load := emit(t, s, command(menu.CmdRefresh, ""))
 	next, effects := Apply(s, Done(load, Outcome{
-		Env: Env{TrackerAddr: "ignored:1234"},
+		Env: environment.Env{ADBServerAddr: "ignored:1234"},
 		Err: errors.New("parse config /x:   bad toml"),
 	}))
 
@@ -284,7 +284,7 @@ func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 	if next.Epoch != s.Epoch+1 {
 		t.Fatalf("epoch = %d, want %d", next.Epoch, s.Epoch+1)
 	}
-	if next.ErrorText != "config: parse config /x: bad toml" {
+	if next.ErrorText != "parse config /x: bad toml" {
 		t.Fatalf("error notice = %q", next.ErrorText)
 	}
 	if next.TrackerStatus != "" {
@@ -295,9 +295,9 @@ func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 	}
 
 	wantEffects := []Effect{
-		{Kind: EffectLog, Epoch: next.Epoch, Message: "config: parse config /x: bad toml"},
+		{Kind: EffectLog, Epoch: next.Epoch, Message: "parse config /x: bad toml"},
 		{Kind: EffectScanAVDs, Epoch: next.Epoch, AVDHome: s.Env.AVDHome},
-		{Kind: EffectStartTracker, Epoch: next.Epoch, ADBPath: s.Env.SDK.ADBPath, Addr: s.Env.TrackerAddr},
+		{Kind: EffectStartTracker, Epoch: next.Epoch, ADBPath: s.Env.ADBPath, Addr: s.Env.ADBServerAddr},
 	}
 	if !reflect.DeepEqual(effects, wantEffects) {
 		t.Fatalf("effects = %#v, want %#v", effects, wantEffects)
@@ -716,7 +716,7 @@ func TestApplyDropsEnvironmentResultsFromAnEarlierEpoch(t *testing.T) {
 		return Effect{Kind: kind, Epoch: 4, Serial: "emulator-5554"}
 	}
 	events := []Event{
-		Done(old(EffectLoadEnv), Outcome{Env: Env{AVDHome: "/stale"}}),
+		Done(old(EffectLoadEnv), Outcome{Env: environment.Env{AVDHome: "/stale"}}),
 		Done(old(EffectScanAVDs), Outcome{}),
 		Done(old(EffectLookupAvdName), Outcome{Name: "Pixel_4"}),
 		{Kind: EventDevicesChanged, Epoch: 4, Devices: []adb.Device{{Serial: "emulator-5556", State: "device"}}},
@@ -770,48 +770,27 @@ func TestApplyCommandsAndRescansAreNeverStale(t *testing.T) {
 	}
 }
 
-func TestInitial(t *testing.T) {
-	env := baseEnv()
-	entries := baseEntries()
+func TestApplyStartupAndRefreshShowTheSameConfigNotice(t *testing.T) {
+	broken := errors.New("parse config /cfg/config.toml: bad toml")
+	fallback := baseEnv()
+	fallback.LaunchFlags = nil
 
-	s, effects := Initial(env, nil, entries, nil)
-	if s.Epoch != 0 || !reflect.DeepEqual(s.Env, env) {
-		t.Fatalf("initial state = %+v", s)
+	startup, load := emit(t, State{}, command(menu.CmdRefresh, ""))
+	started, effects := Apply(startup, Done(load, Outcome{Env: fallback, Err: broken}))
+	if !reflect.DeepEqual(started.Env, fallback) {
+		t.Fatalf("startup must use the fallback Environment: %+v", started.Env)
 	}
-	if len(effects) != 0 {
-		t.Fatalf("clean initial effects = %+v", effects)
-	}
-	if len(s.Entries) != 2 || s.Entries[0].Name != "A16_Playstore" {
-		t.Fatalf("initial entries not sorted: %+v", s.Entries)
-	}
-
-	withEnvErr, effects := Initial(env, errors.New("parse config /x:  bad"), nil, nil)
-	if withEnvErr.ErrorText != "parse config /x: bad" {
-		t.Fatalf("env error notice = %q", withEnvErr.ErrorText)
-	}
-	wantEnvLog := []Effect{{Kind: EffectLog, Epoch: 0, Message: "parse config /x: bad"}}
-	if !reflect.DeepEqual(effects, wantEnvLog) {
-		t.Fatalf("env error effects = %#v, want %#v", effects, wantEnvLog)
+	if len(effects) != 3 || !reflect.DeepEqual(effects[1], scanEffect(started)) {
+		t.Fatalf("startup effects = %#v, want a log, a scan and a tracker start", effects)
 	}
 
-	withScanErr, effects := Initial(env, nil, nil, errors.New("permission denied"))
-	if withScanErr.ErrorText != "scan AVDs: permission denied" {
-		t.Fatalf("scan error notice = %q", withScanErr.ErrorText)
-	}
-	wantScanLog := []Effect{{Kind: EffectLog, Epoch: 0, Message: "scan AVDs: permission denied"}}
-	if !reflect.DeepEqual(effects, wantScanLog) {
-		t.Fatalf("scan error effects = %#v, want %#v", effects, wantScanLog)
+	_, load = emit(t, baseState(), command(menu.CmdRefresh, ""))
+	refreshed, _ := Apply(baseState(), Done(load, Outcome{Env: fallback, Err: broken}))
+	if !reflect.DeepEqual(refreshed.Env, baseEnv()) {
+		t.Fatalf("refresh must keep the previous Environment: %+v", refreshed.Env)
 	}
 
-	withBoth, effects := Initial(env, errors.New("parse config /x: bad"), nil, errors.New("denied"))
-	if withBoth.ErrorText != "scan AVDs: denied" {
-		t.Fatalf("combined notice = %q", withBoth.ErrorText)
-	}
-	wantBoth := []Effect{
-		{Kind: EffectLog, Epoch: 0, Message: "parse config /x: bad"},
-		{Kind: EffectLog, Epoch: 0, Message: "scan AVDs: denied"},
-	}
-	if !reflect.DeepEqual(effects, wantBoth) {
-		t.Fatalf("combined effects = %#v, want %#v", effects, wantBoth)
+	if started.ErrorText != "parse config /cfg/config.toml: bad toml" || refreshed.ErrorText != started.ErrorText {
+		t.Fatalf("startup notice %q, refresh notice %q; want the same config error", started.ErrorText, refreshed.ErrorText)
 	}
 }

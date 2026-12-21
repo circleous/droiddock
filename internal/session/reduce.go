@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/circleous/droiddock/internal/adb"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/menu"
 )
 
@@ -81,11 +82,11 @@ func applyCommand(s State, ev Event) (State, []Effect) {
 		case menu.CmdNoAudio:
 			variant = VariantNoAudio
 		}
-		flags := append([]string(nil), s.Env.Config.LaunchFlags...)
+		flags := append([]string(nil), s.Env.LaunchFlags...)
 		return s, []Effect{{
 			Kind:         EffectLaunchEmulator,
 			Epoch:        s.Epoch,
-			EmulatorPath: s.Env.SDK.EmulatorPath,
+			EmulatorPath: s.Env.EmulatorPath,
 			Name:         ev.Arg,
 			Variant:      variant,
 			ExtraFlags:   flags,
@@ -95,7 +96,7 @@ func applyCommand(s State, ev Event) (State, []Effect) {
 		return s, []Effect{{
 			Kind:    EffectStopEmulator,
 			Epoch:   s.Epoch,
-			ADBPath: s.Env.SDK.ADBPath,
+			ADBPath: s.Env.ADBPath,
 			Serial:  ev.Arg,
 			Purpose: StopShutdown,
 		}}
@@ -139,7 +140,7 @@ func applyDelete(s State, name string) (State, []Effect) {
 		return s, []Effect{{
 			Kind:    EffectStopEmulator,
 			Epoch:   s.Epoch,
-			ADBPath: s.Env.SDK.ADBPath,
+			ADBPath: s.Env.ADBPath,
 			Serial:  serial,
 			Purpose: StopForDelete,
 			Entry:   entry,
@@ -206,14 +207,19 @@ func noticeOnError(s State, err error, prefix string) (State, []Effect) {
 	return setNotice(s, prefix+": "+err.Error())
 }
 
-func applyEnvLoaded(s State, env Env, err error) (State, []Effect) {
+// applyEnvLoaded starts a new epoch with a freshly loaded Environment. A
+// failed load still yields a fallback Environment: it is used at startup, so
+// DroidDock works without a readable config file, but a refresh keeps the
+// Environment the Session already has, so a broken edit does not switch the
+// SDK under the user.
+func applyEnvLoaded(s State, env environment.Env, err error) (State, []Effect) {
+	firstLoad := s.Epoch == 0
 	s.Epoch++
 	var effects []Effect
 	if err != nil {
-		var logEffects []Effect
-		s, logEffects = setNotice(s, "config: "+err.Error())
-		effects = append(effects, logEffects...)
-	} else {
+		s, effects = setNotice(s, err.Error())
+	}
+	if err == nil || firstLoad {
 		s.Env = env
 	}
 	s.TrackerStatus = ""
@@ -221,7 +227,7 @@ func applyEnvLoaded(s State, env Env, err error) (State, []Effect) {
 
 	return s, append(effects,
 		scanEffect(s),
-		Effect{Kind: EffectStartTracker, Epoch: s.Epoch, ADBPath: s.Env.SDK.ADBPath, Addr: s.Env.TrackerAddr},
+		Effect{Kind: EffectStartTracker, Epoch: s.Epoch, ADBPath: s.Env.ADBPath, Addr: s.Env.ADBServerAddr},
 	)
 }
 
@@ -233,7 +239,7 @@ func applyDevicesChanged(s State, ev Event) (State, []Effect) {
 		effects = append(effects, Effect{
 			Kind:    EffectLookupAvdName,
 			Epoch:   s.Epoch,
-			ADBPath: s.Env.SDK.ADBPath,
+			ADBPath: s.Env.ADBPath,
 			Serial:  serial,
 		})
 	}

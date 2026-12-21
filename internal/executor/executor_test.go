@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/circleous/droiddock/internal/avd"
+	"github.com/circleous/droiddock/internal/config"
 	"github.com/circleous/droiddock/internal/emulator"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/executor"
 	"github.com/circleous/droiddock/internal/session"
 )
@@ -19,7 +21,6 @@ import (
 type fakePorts struct {
 	calls   []string
 	name    string
-	env     session.Env
 	err     error
 	copied  []string
 	edited  []string
@@ -52,10 +53,6 @@ func (f *fakePorts) ports() executor.Ports {
 		Copy: func(text string) {
 			f.calls = append(f.calls, "copy")
 			f.copied = append(f.copied, text)
-		},
-		LoadEnv: func() (session.Env, error) {
-			f.calls = append(f.calls, "load-env")
-			return f.env, f.err
 		},
 	}
 }
@@ -196,7 +193,6 @@ func TestRunReportsPortErrors(t *testing.T) {
 		session.EffectLookupAvdName,
 		session.EffectStopEmulator,
 		session.EffectLaunchEmulator,
-		session.EffectLoadEnv,
 	}
 	for _, kind := range kinds {
 		if out := run(t, &fakePorts{err: boom}, session.Effect{Kind: kind}); !errors.Is(out.Err, boom) {
@@ -205,10 +201,18 @@ func TestRunReportsPortErrors(t *testing.T) {
 	}
 }
 
-func TestRunLoadEnv(t *testing.T) {
-	env := session.Env{AVDHome: "/avd", ConfigPath: "/cfg/config.toml"}
-	out := run(t, &fakePorts{env: env}, session.Effect{Kind: session.EffectLoadEnv})
-	if out.Err != nil || !reflect.DeepEqual(out.Env, env) {
+func TestRunLoadEnvUsesTheExecutorsInputs(t *testing.T) {
+	configPath := config.PathIn(t.TempDir())
+	x := executor.Executor{
+		Ports: (&fakePorts{}).ports(),
+		Inputs: environment.Inputs{
+			ConfigPath: configPath,
+			Lookup:     func(key string) string { return map[string]string{"ANDROID_HOME": "/sdk"}[key] },
+			Home:       "/home/me",
+		},
+	}
+	out := x.Run(session.Effect{Kind: session.EffectLoadEnv})
+	if out.Err != nil || out.Env.SDKRoot != "/sdk" || out.Env.ConfigPath != configPath {
 		t.Fatalf("load env = %+v", out)
 	}
 }

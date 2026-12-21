@@ -3,17 +3,16 @@
 package platform
 
 import (
-	"os"
 	"path/filepath"
 )
 
-// DefaultSDKRoot is the conventional Android SDK location on Windows.
-func DefaultSDKRoot() string {
-	base := os.Getenv("LOCALAPPDATA")
-	if base == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			base = filepath.Join(home, "AppData", "Local")
-		}
+// DefaultSDKRoot is the conventional Android SDK location on Windows, under
+// LOCALAPPDATA or the user home's AppData\Local. It is "" when neither is
+// known.
+func DefaultSDKRoot(home string, lookup func(string) string) string {
+	base := lookup("LOCALAPPDATA")
+	if base == "" && home != "" {
+		base = filepath.Join(home, "AppData", "Local")
 	}
 	if base == "" {
 		return ""

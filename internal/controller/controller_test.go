@@ -11,7 +11,7 @@ import (
 
 	"github.com/circleous/droiddock/internal/adb"
 	"github.com/circleous/droiddock/internal/avd"
-	"github.com/circleous/droiddock/internal/sdk"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/session"
 )
 
@@ -60,21 +60,30 @@ var (
 	a16    = avd.Entry{Name: "A16_Playstore", INIPath: "/avd/A16_Playstore.ini", Dir: "/avd/A16_Playstore.avd"}
 )
 
-func testEnv() session.Env {
-	return session.Env{
-		SDK:         sdk.SDK{Root: "/sdk", ADBPath: "/sdk/adb", EmulatorPath: "/sdk/emulator"},
-		AVDHome:     "/avd",
-		TrackerAddr: "127.0.0.1:5037",
-		ConfigPath:  "/cfg/config.toml",
+func testEnv() environment.Env {
+	return environment.Env{
+		SDKRoot:       "/sdk",
+		ADBPath:       "/sdk/adb",
+		EmulatorPath:  "/sdk/emulator",
+		AVDHome:       "/avd",
+		ADBServerAddr: "127.0.0.1:5037",
+		ConfigPath:    "/cfg/config.toml",
 	}
 }
 
 // newHarness starts a controller whose environment loads as env and whose AVD
 // home holds entries. Effects run inline; the tracker only records its start.
-func newHarness(t *testing.T, env session.Env, entries ...avd.Entry) *harness {
+func newHarness(t *testing.T, env environment.Env, entries ...avd.Entry) *harness {
+	t.Helper()
+	return startHarness(t, session.Outcome{Env: env}, entries...)
+}
+
+// startHarness is newHarness with the whole Environment load outcome, so a
+// test can make the load fail.
+func startHarness(t *testing.T, loaded session.Outcome, entries ...avd.Entry) *harness {
 	t.Helper()
 	h := &harness{t: t, exec: &fakeExecutor{outcomes: map[session.EffectKind]func(session.Effect) session.Outcome{
-		session.EffectLoadEnv: func(session.Effect) session.Outcome { return session.Outcome{Env: env} },
+		session.EffectLoadEnv: func(session.Effect) session.Outcome { return loaded },
 		session.EffectScanAVDs: func(session.Effect) session.Outcome {
 			return session.Outcome{Entries: append([]avd.Entry(nil), entries...)}
 		},
@@ -84,8 +93,8 @@ func newHarness(t *testing.T, env session.Env, entries ...avd.Entry) *harness {
 	h.c.track = func(_ context.Context, epoch uint64, adbPath, addr string) {
 		h.tracked = append(h.tracked, tracked{epoch, adbPath, addr})
 	}
-	h.c.start()
 	h.menu = h.c.Menu()
+	h.c.begin()
 	h.settle()
 	return h
 }
@@ -156,6 +165,26 @@ func TestStartupMenuListsScannedAVDs(t *testing.T) {
 	}
 }
 
+func TestStartupStartsTheTrackerForTheLoadedEnvironment(t *testing.T) {
+	h := newHarness(t, testEnv())
+
+	want := []tracked{{epoch: 1, adbPath: "/sdk/adb", addr: "127.0.0.1:5037"}}
+	if !reflect.DeepEqual(h.tracked, want) {
+		t.Fatalf("tracker starts = %+v, want %+v", h.tracked, want)
+	}
+}
+
+func TestStartupWithBrokenConfigShowsNoticeAndUsesFallback(t *testing.T) {
+	h := startHarness(t, session.Outcome{Env: testEnv(), Err: errors.New("parse config /cfg/config.toml: bad toml")})
+
+	if h.find("⚠ parse config /cfg/config.toml: bad toml") == nil {
+		t.Fatalf("menu %v lacks the config Notice", labels(h.menu))
+	}
+	if len(h.tracked) != 1 || h.tracked[0].adbPath != "/sdk/adb" {
+		t.Fatalf("tracker starts = %+v, want one with the fallback Environment", h.tracked)
+	}
+}
+
 func TestFailedLaunchShowsNotice(t *testing.T) {
 	h := newHarness(t, testEnv(), pixel4)
 	h.exec.outcomes[session.EffectLaunchEmulator] = func(session.Effect) session.Outcome {
@@ -220,9 +249,11 @@ func TestConfirmedDeleteOfRunningAVDStopsDeletesAndRescans(t *testing.T) {
 func TestRefreshUsesTheNewEnvironment(t *testing.T) {
 	h := newHarness(t, testEnv(), pixel4)
 	reloaded := testEnv()
-	reloaded.SDK = sdk.SDK{Root: "/new/sdk", ADBPath: "/new/sdk/adb", EmulatorPath: "/new/sdk/emulator"}
+	reloaded.SDKRoot = "/new/sdk"
+	reloaded.ADBPath = "/new/sdk/adb"
+	reloaded.EmulatorPath = "/new/sdk/emulator"
 	reloaded.AVDHome = "/new/avd"
-	reloaded.TrackerAddr = "10.0.0.2:5038"
+	reloaded.ADBServerAddr = "10.0.0.2:5038"
 	h.exec.outcomes[session.EffectLoadEnv] = func(session.Effect) session.Outcome {
 		return session.Outcome{Env: reloaded}
 	}
@@ -234,7 +265,10 @@ func TestRefreshUsesTheNewEnvironment(t *testing.T) {
 	if scan.Kind != session.EffectScanAVDs || scan.AVDHome != "/new/avd" {
 		t.Fatalf("after refresh ran %+v, want a scan of /new/avd", scan)
 	}
-	wantTracker := []tracked{{epoch: 1, adbPath: "/new/sdk/adb", addr: "10.0.0.2:5038"}}
+	wantTracker := []tracked{
+		{epoch: 1, adbPath: "/sdk/adb", addr: "127.0.0.1:5037"},
+		{epoch: 2, adbPath: "/new/sdk/adb", addr: "10.0.0.2:5038"},
+	}
 	if !reflect.DeepEqual(h.tracked, wantTracker) {
 		t.Fatalf("tracker starts = %+v, want %+v", h.tracked, wantTracker)
 	}

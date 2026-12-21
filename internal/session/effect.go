@@ -2,6 +2,7 @@ package session
 
 import (
 	"github.com/circleous/droiddock/internal/avd"
+	"github.com/circleous/droiddock/internal/environment"
 )
 
 // Variant is how an AVD is launched.
@@ -67,7 +68,7 @@ type Effect struct {
 // Outcome is the raw result of running one Effect.
 type Outcome struct {
 	Err     error
-	Name    string      // LookupAvdName
-	Entries []avd.Entry // ScanAVDs
-	Env     Env         // LoadEnv
+	Name    string          // LookupAvdName
+	Entries []avd.Entry     // ScanAVDs
+	Env     environment.Env // LoadEnv
 }

@@ -2,19 +2,15 @@ package controller
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/driver/desktop"
 
 	"github.com/circleous/droiddock/internal/adb"
-	"github.com/circleous/droiddock/internal/avd"
-	"github.com/circleous/droiddock/internal/config"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/executor"
 	"github.com/circleous/droiddock/internal/menu"
-	"github.com/circleous/droiddock/internal/sdk"
 	"github.com/circleous/droiddock/internal/session"
 )
 
@@ -50,16 +46,16 @@ type Controller struct {
 	deleteTimer   *time.Timer
 }
 
-// New builds the controller for a, loads the environment and scans AVDs
-// synchronously, so the first menu is complete before the run loop starts.
-func New(a fyne.App) *Controller {
-	cfgPath, _ := config.Path()
-	ports := executor.Production(clipboardWriter(a), func() (session.Env, error) {
-		return loadEnv(cfgPath)
-	})
-	c := newController(a.Quit, traySetter(a), executor.Executor{Ports: ports, LogPath: logPath()})
-	c.start()
-	return c
+// New builds the controller for a. inputs are the process facts the
+// Environment is resolved from; logPath is where Notices are appended, or ""
+// for no log.
+func New(a fyne.App, inputs environment.Inputs, logPath string) *Controller {
+	x := executor.Executor{
+		Ports:   executor.Production(clipboardWriter(a)),
+		Inputs:  inputs,
+		LogPath: logPath,
+	}
+	return newController(a.Quit, traySetter(a), x)
 }
 
 func newController(quit func(), setMenu func(*fyne.Menu), x runner) *Controller {
@@ -83,14 +79,6 @@ func newController(quit func(), setMenu func(*fyne.Menu), x runner) *Controller 
 	return c
 }
 
-func (c *Controller) start() {
-	loaded := c.executor.Run(session.Effect{Kind: session.EffectLoadEnv})
-	scanned := c.executor.Run(session.Effect{Kind: session.EffectScanAVDs, AVDHome: loaded.Env.AVDHome})
-	state, effects := session.Initial(loaded.Env, loaded.Err, scanned.Entries, scanned.Err)
-	c.state = state
-	c.execute(effects)
-}
-
 // Menu builds the initial tray menu before the Fyne run loop starts.
 func (c *Controller) Menu() *fyne.Menu {
 	_, hash, built := c.project()
@@ -98,14 +86,9 @@ func (c *Controller) Menu() *fyne.Menu {
 	return built
 }
 
-// Run starts the tracker and processes events until the app quits.
+// Run starts the Session and processes events until the app quits.
 func (c *Controller) Run() {
-	c.startTracker(session.Effect{
-		Kind:    session.EffectStartTracker,
-		Epoch:   c.state.Epoch,
-		ADBPath: c.state.Env.SDK.ADBPath,
-		Addr:    c.state.Env.TrackerAddr,
-	})
+	c.begin()
 
 	ticker := time.NewTicker(rescanInterval)
 	defer ticker.Stop()
@@ -118,6 +101,13 @@ func (c *Controller) Run() {
 			c.handle(session.Event{Kind: session.EventRescanTick})
 		}
 	}
+}
+
+// begin starts the Session the way Refresh now refreshes it, so startup and
+// refresh share one path: load the Environment, then scan AVDs and start the
+// tracker.
+func (c *Controller) begin() {
+	c.handle(session.Event{Kind: session.EventCommand, Cmd: menu.CmdRefresh})
 }
 
 func (c *Controller) dispatch(cmd menu.Command, arg string) {
@@ -195,32 +185,6 @@ func (c *Controller) startTracker(effect session.Effect) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.trackerCancel = cancel
 	c.track(ctx, effect.Epoch, effect.ADBPath, effect.Addr)
-}
-
-func loadEnv(cfgPath string) (session.Env, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		cfg = config.Config{}
-	}
-	resolvedSDK := sdk.Discover(cfg.AndroidSDKPath, os.Getenv)
-	home, _ := os.UserHomeDir()
-	avdHome := avd.ResolveHome(os.Getenv, home)
-	trackerAddr := adb.ResolveAddr(cfg.ADBServerAddress, cfg.ADBServerPort, os.Getenv)
-	return session.Env{
-		Config:      cfg,
-		SDK:         resolvedSDK,
-		AVDHome:     avdHome,
-		TrackerAddr: trackerAddr,
-		ConfigPath:  cfgPath,
-	}, err
-}
-
-func logPath() string {
-	dir, err := os.UserCacheDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "droiddock", "droiddock.log")
 }
 
 // traySetter returns how to replace the tray menu, or nil without a tray. Fyne

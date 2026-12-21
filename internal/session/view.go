@@ -21,7 +21,7 @@ func View(s State) []menu.Node {
 	}
 
 	return menu.Build(menu.State{
-		SDKPath:       s.Env.SDK.Root,
+		SDKPath:       s.Env.SDKRoot,
 		Error:         notice,
 		PendingDelete: s.pendingDelete.name,
 		AVDs:          devices,

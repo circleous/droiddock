@@ -4,14 +4,12 @@ package platform
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 )
 
 // DefaultSDKRoot uses the Linux convention on unsupported platforms.
-func DefaultSDKRoot() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+func DefaultSDKRoot(home string, _ func(string) string) string {
+	if home == "" {
 		return ""
 	}
 	return filepath.Join(home, "Android", "Sdk")

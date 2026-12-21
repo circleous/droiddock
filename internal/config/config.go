@@ -24,24 +24,15 @@ adbServerAddress = ""
 adbServerPort = 0
 `
 
-// Path returns the config file path under the user config directory.
-func Path() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "droiddock", "config.toml"), nil
+// PathIn returns DroidDock's config file path inside the user config
+// directory configDir.
+func PathIn(configDir string) string {
+	return filepath.Join(configDir, "droiddock", "config.toml")
 }
 
-// Load reads the config file, creating a default file when it is missing.
-// A malformed file returns an error naming the path; the caller may continue
-// with a zero-value Config.
-func Load() (Config, error) {
-	path, err := Path()
-	if err != nil {
-		return Config{}, err
-	}
-
+// Load reads the config file at path, creating a default file when it is
+// missing. A malformed file returns an error naming the path.
+func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := EnsureFile(path); err != nil {
@@ -70,21 +61,4 @@ func EnsureFile(path string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(defaultContents), 0o644)
-}
-
-// Save writes cfg to the config file.
-func Save(cfg Config) error {
-	path, err := Path()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-
-	data, err := toml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
 }

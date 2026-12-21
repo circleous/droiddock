@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"fyne.io/fyne/v2"
@@ -12,7 +13,9 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 
+	"github.com/circleous/droiddock/internal/config"
 	"github.com/circleous/droiddock/internal/controller"
+	"github.com/circleous/droiddock/internal/environment"
 	"github.com/circleous/droiddock/internal/singleinstance"
 )
 
@@ -29,6 +32,30 @@ func trayIcon(goos string) fyne.Resource {
 		return theme.NewThemedResource(fyne.NewStaticResource("IconTemplate.svg", iconTemplateSVG))
 	}
 	return fyne.NewStaticResource("Icon.png", iconPNG)
+}
+
+// processInputs gathers the facts about this process that the Environment is
+// resolved from. A directory the OS cannot name becomes "", which the
+// Environment reports as a Notice.
+func processInputs() environment.Inputs {
+	in := environment.Inputs{Lookup: os.Getenv}
+	if dir, err := os.UserConfigDir(); err == nil {
+		in.ConfigPath = config.PathIn(dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		in.Home = home
+	}
+	return in
+}
+
+// logPath is where Notices are appended, or "" when the OS names no cache
+// directory.
+func logPath() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "droiddock", "droiddock.log")
 }
 
 func main() {
@@ -49,7 +76,7 @@ func main() {
 		desktopApp.SetSystemTrayIcon(trayIcon(runtime.GOOS))
 	}
 
-	ctrl := controller.New(a)
+	ctrl := controller.New(a, processInputs(), logPath())
 	if desktopApp != nil {
 		desktopApp.SetSystemTrayMenu(ctrl.Menu())
 	}

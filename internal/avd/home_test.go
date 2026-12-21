@@ -35,6 +35,18 @@ func TestResolveHome(t *testing.T) {
 			want: avdHome,
 		},
 		{
+			name: "unknown user home",
+			env:  map[string]string{},
+			home: "",
+			want: "",
+		},
+		{
+			name: "variable without a user home",
+			env:  map[string]string{"ANDROID_AVD_HOME": avdHome},
+			home: "",
+			want: avdHome,
+		},
+		{
 			name: "prefs root beats sdk home",
 			env: map[string]string{
 				"ANDROID_PREFS_ROOT": prefsRoot,
