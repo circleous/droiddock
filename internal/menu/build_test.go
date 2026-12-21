@@ -22,7 +22,7 @@ func TestBuildStoppedAVD(t *testing.T) {
 	assertCommand(t, device.Children, "Delete…", CmdDelete, "Pixel_4")
 }
 
-func TestBuildBootedAVD(t *testing.T) {
+func TestBuildRunningAVD(t *testing.T) {
 	nodes := Build(State{
 		SDKPath: "/sdk",
 		AVDs:    []AVD{{Name: "Pixel_4", Serial: "emulator-5554", Running: true}},
@@ -32,7 +32,7 @@ func TestBuildBootedAVD(t *testing.T) {
 	labels := leafLabels(device.Children)
 	want := []string{"Shutdown", "Copy name", "Copy serial", "Delete…"}
 	if !reflect.DeepEqual(labels, want) {
-		t.Fatalf("booted children = %v, want %v", labels, want)
+		t.Fatalf("running children = %v, want %v", labels, want)
 	}
 
 	assertCommand(t, device.Children, "Shutdown", CmdShutdown, "emulator-5554")

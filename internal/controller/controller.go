@@ -71,7 +71,14 @@ func newController(quit func(), setMenu func(*fyne.Menu), x runner) *Controller 
 		spawn:    func(work func()) { go work() },
 	}
 	c.track = func(ctx context.Context, epoch uint64, adbPath, addr string) {
-		go c.trackLoop(ctx, epoch, adbPath, addr)
+		go adb.Track(ctx, adbPath, addr, adb.Reports{
+			Devices: func(devices []adb.Device) {
+				c.post(session.Event{Kind: session.EventDevicesChanged, Epoch: epoch, Devices: devices})
+			},
+			Connection: func(conn adb.Connection) {
+				c.post(session.Event{Kind: session.EventConnection, Epoch: epoch, Connection: conn})
+			},
+		})
 	}
 	return c
 }
@@ -188,74 +195,6 @@ func (c *Controller) startTracker(effect session.Effect) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.trackerCancel = cancel
 	c.track(ctx, effect.Epoch, effect.ADBPath, effect.Addr)
-}
-
-func (c *Controller) trackLoop(ctx context.Context, epoch uint64, adbPath, addr string) {
-	hasADB := regularFile(adbPath)
-	if !hasADB {
-		c.post(session.Event{
-			Kind:    session.EventTrackerStatus,
-			Epoch:   epoch,
-			Message: "adb not found - booted state unavailable",
-		})
-	}
-	bridge := adb.Bridge{ADBPath: adbPath}
-	backoff := 500 * time.Millisecond
-	failures := 0
-
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-
-		_ = adb.StreamTrackDevices(ctx, addr, func(devices []adb.Device) {
-			failures = 0
-			backoff = 500 * time.Millisecond
-			c.post(session.Event{
-				Kind:    session.EventDevicesChanged,
-				Epoch:   epoch,
-				Devices: devices,
-			})
-		})
-		if ctx.Err() != nil {
-			return
-		}
-		failures++
-
-		if hasADB {
-			_ = bridge.EnsureServer(ctx)
-		}
-
-		if failures >= 2 {
-			status := "adb server unreachable - booted state unavailable"
-			if !hasADB {
-				status = "adb not found - booted state unavailable"
-			}
-			c.post(session.Event{
-				Kind:    session.EventTrackerStatus,
-				Epoch:   epoch,
-				Message: status,
-			})
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
-		}
-		backoff *= 2
-		if backoff > 5*time.Second {
-			backoff = 5 * time.Second
-		}
-	}
-}
-
-func regularFile(path string) bool {
-	if path == "" {
-		return false
-	}
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
 }
 
 func loadEnv(cfgPath string) (session.Env, error) {

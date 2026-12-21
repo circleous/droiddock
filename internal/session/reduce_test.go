@@ -95,7 +95,7 @@ func confirmDelete(t *testing.T, s State, name string) (State, Effect) {
 func TestApplyCommandDismissClearsBothNotices(t *testing.T) {
 	s := baseState()
 	s.ErrorText = "launch Pixel_4: boom"
-	s.TrackerStatus = "adb server unreachable - booted state unavailable"
+	s.TrackerStatus = "adb server unreachable - Running state unavailable"
 
 	next, effects := Apply(s, command(menu.CmdDismissError, ""))
 	if next.ErrorText != "" || next.TrackerStatus != "" {
@@ -210,7 +210,7 @@ func TestApplyShutdownCopyRefreshEdit(t *testing.T) {
 func TestApplyRefreshAppliesLoadedEnvironment(t *testing.T) {
 	s := baseState()
 	s.ErrorText = "old action notice"
-	s.TrackerStatus = "adb server unreachable - booted state unavailable"
+	s.TrackerStatus = "adb server unreachable - Running state unavailable"
 	s.Running = running{
 		states:    map[string]string{"emulator-5554": "device", "emulator-5556": "device"},
 		names:     map[string]string{"emulator-5554": "Pixel_4"},
@@ -266,7 +266,7 @@ func TestApplyRefreshAppliesLoadedEnvironment(t *testing.T) {
 func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 	s := baseState()
 	s.ErrorText = "old action notice"
-	s.TrackerStatus = "adb server unreachable - booted state unavailable"
+	s.TrackerStatus = "adb server unreachable - Running state unavailable"
 	s.Running = running{
 		states:    map[string]string{"emulator-5554": "device"},
 		resolving: map[string]bool{"emulator-5554": true},
@@ -306,7 +306,7 @@ func TestApplyRefreshConfigErrorKeepsEnvAndRestartsTracker(t *testing.T) {
 
 func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 	s := baseState()
-	s.TrackerStatus = "adb server unreachable - booted state unavailable"
+	s.TrackerStatus = "adb server unreachable - Running state unavailable"
 
 	next, lookups := Apply(s, Event{
 		Kind:  EventDevicesChanged,
@@ -318,8 +318,8 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 			{Serial: "R5CT123", State: "device"},
 		},
 	})
-	if next.TrackerStatus != "" {
-		t.Fatalf("device frame should clear tracker status: %q", next.TrackerStatus)
+	if next.TrackerStatus != s.TrackerStatus {
+		t.Fatalf("a device frame changed the tracker notice: %q", next.TrackerStatus)
 	}
 	wantLookups := []Effect{
 		{Kind: EffectLookupAvdName, Epoch: s.Epoch, ADBPath: "/sdk/platform-tools/adb", Serial: "emulator-5554"},
@@ -361,19 +361,59 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 	}
 }
 
-func TestApplyTrackerStatus(t *testing.T) {
-	s := baseState()
-	next, effects := Apply(s, Event{
-		Kind:    EventTrackerStatus,
-		Epoch:   s.Epoch,
-		Message: "adb not found - booted state unavailable",
-	})
-	if next.TrackerStatus != "adb not found - booted state unavailable" || len(effects) != 0 {
-		t.Fatalf("tracker status update = %+v, effects %+v", next, effects)
+func TestApplyConnectionSetsTrackerNotice(t *testing.T) {
+	cases := []struct {
+		connection adb.Connection
+		want       string
+	}{
+		{adb.Unreachable, "adb server unreachable - Running state unavailable"},
+		{adb.ADBMissing, "adb not found - Running state unavailable"},
+		{adb.Connected, ""},
 	}
-	cleared, _ := Apply(next, Event{Kind: EventTrackerStatus, Epoch: s.Epoch, Message: ""})
-	if cleared.TrackerStatus != "" {
-		t.Fatalf("tracker status not cleared: %q", cleared.TrackerStatus)
+	for _, tc := range cases {
+		s := baseState()
+		s.TrackerStatus = "previous"
+		next, effects := Apply(s, Event{Kind: EventConnection, Epoch: s.Epoch, Connection: tc.connection})
+		if next.TrackerStatus != tc.want || len(effects) != 0 {
+			t.Fatalf("connection %d: notice %q, effects %#v; want %q", tc.connection, next.TrackerStatus, effects, tc.want)
+		}
+	}
+}
+
+func TestApplyDismissedTrackerNoticeStaysDismissed(t *testing.T) {
+	s := baseState()
+	s, _ = Apply(s, Event{Kind: EventConnection, Epoch: s.Epoch, Connection: adb.Unreachable})
+	s, _ = Apply(s, command(menu.CmdDismissError, ""))
+	s, _ = Apply(s, Event{Kind: EventDevicesChanged, Epoch: s.Epoch})
+	if s.TrackerStatus != "" {
+		t.Fatalf("notice came back without a connection change: %q", s.TrackerStatus)
+	}
+
+	s, _ = Apply(s, Event{Kind: EventConnection, Epoch: s.Epoch, Connection: adb.Connected})
+	s, _ = Apply(s, Event{Kind: EventConnection, Epoch: s.Epoch, Connection: adb.Unreachable})
+	if s.TrackerStatus == "" {
+		t.Fatal("a new connection failure must show the notice again")
+	}
+}
+
+func TestApplyLookupWithoutADBSetsNotice(t *testing.T) {
+	s := baseState()
+	s, lookup := emit(t, s, Event{
+		Kind:    EventDevicesChanged,
+		Epoch:   s.Epoch,
+		Devices: []adb.Device{{Serial: "emulator-5554", State: "device"}},
+	})
+
+	next, effects := Apply(s, Done(lookup, Outcome{Err: testNotFound("adb not found at /sdk/adb")}))
+	want := "adb not found at /sdk/adb - Running state unavailable"
+	if next.ErrorText != want {
+		t.Fatalf("notice = %q, want %q", next.ErrorText, want)
+	}
+	if wantLog := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: want}}; !reflect.DeepEqual(effects, wantLog) {
+		t.Fatalf("effects = %#v, want %#v", effects, wantLog)
+	}
+	if next.Running.resolving["emulator-5554"] {
+		t.Fatal("failed lookup must clear in-flight state")
 	}
 }
 
@@ -557,8 +597,8 @@ func TestApplyDeleteArmConfirmAndTimerGeneration(t *testing.T) {
 		t.Fatalf("matching timer should clear pending: %+v", expired)
 	}
 
-	booted, _ := Apply(armed, command(menu.CmdBoot, "Pixel_4"))
-	rearmed, effects := Apply(booted, command(menu.CmdDelete, "Pixel_4"))
+	launched, _ := Apply(armed, command(menu.CmdBoot, "Pixel_4"))
+	rearmed, effects := Apply(launched, command(menu.CmdDelete, "Pixel_4"))
 	if rearmed.pendingDelete.gen != 2 {
 		t.Fatalf("re-arm generation = %d, want 2", rearmed.pendingDelete.gen)
 	}
@@ -680,7 +720,7 @@ func TestApplyDropsEnvironmentResultsFromAnEarlierEpoch(t *testing.T) {
 		Done(old(EffectScanAVDs), Outcome{}),
 		Done(old(EffectLookupAvdName), Outcome{Name: "Pixel_4"}),
 		{Kind: EventDevicesChanged, Epoch: 4, Devices: []adb.Device{{Serial: "emulator-5556", State: "device"}}},
-		{Kind: EventTrackerStatus, Epoch: 4, Message: "stale"},
+		{Kind: EventConnection, Epoch: 4, Connection: adb.Unreachable},
 	}
 	for _, ev := range events {
 		next, effects := Apply(s, ev)

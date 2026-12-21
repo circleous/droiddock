@@ -48,7 +48,7 @@ func TestBridgeEnsureServer(t *testing.T) {
 			return "", nil
 		}),
 	}
-	if err := b.EnsureServer(context.Background()); err != nil {
+	if err := b.ensureServer(context.Background()); err != nil {
 		t.Fatalf("EnsureServer: %v", err)
 	}
 	want := []call{{args: []string{"start-server"}}}
@@ -59,7 +59,7 @@ func TestBridgeEnsureServer(t *testing.T) {
 
 func TestBridgeEnsureServerMissingBinary(t *testing.T) {
 	b := Bridge{ADBPath: "/definitely/not/adb"}
-	err := b.EnsureServer(context.Background())
+	err := b.ensureServer(context.Background())
 	if err == nil {
 		t.Fatal("expected missing adb error")
 	}
@@ -309,7 +309,7 @@ func TestBridgeMethodsOwnTimeouts(t *testing.T) {
 			return "", nil
 		}
 	}
-	Bridge{ADBPath: "adb", run: checkDeadline(ensureServerTimeout)}.EnsureServer(context.Background())
+	Bridge{ADBPath: "adb", run: checkDeadline(ensureServerTimeout)}.ensureServer(context.Background())
 	Bridge{ADBPath: "adb", run: checkDeadline(avdNameTimeout)}.AvdName(context.Background(), "emulator-5554")
 }
 

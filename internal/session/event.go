@@ -12,7 +12,7 @@ const (
 	EventCommand EventKind = iota
 	EventDone
 	EventDevicesChanged
-	EventTrackerStatus
+	EventConnection
 	EventDeleteTimerFired
 	EventRescanTick
 )
@@ -21,16 +21,16 @@ const (
 // late to apply: see stale for the rule for each kind.
 type Event struct {
 	Kind  EventKind
-	Epoch uint64 // DevicesChanged, TrackerStatus
+	Epoch uint64 // DevicesChanged, Connection
 
-	Cmd     menu.Command // Command
-	Arg     string       // Command
-	Effect  Effect       // Done
-	Outcome Outcome      // Done
-	Devices []adb.Device // DevicesChanged
-	Message string       // TrackerStatus
-	Name    string       // DeleteTimerFired
-	Gen     uint64       // DeleteTimerFired
+	Cmd        menu.Command   // Command
+	Arg        string         // Command
+	Effect     Effect         // Done
+	Outcome    Outcome        // Done
+	Devices    []adb.Device   // DevicesChanged
+	Connection adb.Connection // Connection
+	Name       string         // DeleteTimerFired
+	Gen        uint64         // DeleteTimerFired
 }
 
 // Done reports that effect has run, with its outcome. The adapter attaches

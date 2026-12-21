@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/circleous/droiddock/internal/adb"
 	"github.com/circleous/droiddock/internal/menu"
 )
 
@@ -22,8 +23,8 @@ func Apply(s State, ev Event) (State, []Effect) {
 		return applyDone(s, ev.Effect, ev.Outcome)
 	case EventDevicesChanged:
 		return applyDevicesChanged(s, ev)
-	case EventTrackerStatus:
-		s.TrackerStatus = ev.Message
+	case EventConnection:
+		s.TrackerStatus = trackerNotice(ev.Connection)
 		return s, nil
 	case EventDeleteTimerFired:
 		if s.pendingDelete.name == ev.Name && s.pendingDelete.gen == ev.Gen {
@@ -58,7 +59,7 @@ func stale(s State, ev Event) bool {
 		default:
 			return false
 		}
-	case EventDevicesChanged, EventTrackerStatus:
+	case EventDevicesChanged, EventConnection:
 		return ev.Epoch != s.Epoch
 	default:
 		return false
@@ -164,6 +165,9 @@ func applyDone(s State, effect Effect, outcome Outcome) (State, []Effect) {
 		return s, nil
 	case EffectLookupAvdName:
 		s.Running = s.Running.applyLookup(effect.Serial, outcome.Name, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return setNotice(s, err.Error()+" - Running state unavailable")
+		}
 		return s, nil
 	case EffectLaunchEmulator:
 		return noticeOnError(s, err, "launch "+effect.Name)
@@ -224,7 +228,6 @@ func applyEnvLoaded(s State, env Env, err error) (State, []Effect) {
 func applyDevicesChanged(s State, ev Event) (State, []Effect) {
 	next, lookups := s.Running.applyDevices(ev.Devices)
 	s.Running = next
-	s.TrackerStatus = ""
 	effects := make([]Effect, 0, len(lookups))
 	for _, serial := range lookups {
 		effects = append(effects, Effect{
@@ -235,6 +238,20 @@ func applyDevicesChanged(s State, ev Event) (State, []Effect) {
 		})
 	}
 	return s, effects
+}
+
+// trackerNotice is the Notice for a Tracker connection state. The Tracker
+// reports a state only when it changes, so a dismissed Notice stays dismissed
+// until the connection changes again.
+func trackerNotice(c adb.Connection) string {
+	switch c {
+	case adb.Unreachable:
+		return "adb server unreachable - Running state unavailable"
+	case adb.ADBMissing:
+		return "adb not found - Running state unavailable"
+	default:
+		return ""
+	}
 }
 
 func scanEffect(s State) Effect {

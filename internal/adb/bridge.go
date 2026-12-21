@@ -47,8 +47,8 @@ func (e *missingError) Is(target error) bool {
 	return target == fs.ErrNotExist
 }
 
-// EnsureServer makes sure the adb server is running.
-func (b Bridge) EnsureServer(ctx context.Context) error {
+// ensureServer makes sure the adb server is running.
+func (b Bridge) ensureServer(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, ensureServerTimeout)
 	defer cancel()
 	_, err := b.command(ctx, "start-server")
@@ -164,6 +164,10 @@ func (b Bridge) nap(ctx context.Context, d time.Duration) error {
 	if b.sleep != nil {
 		return b.sleep(ctx, d)
 	}
+	return sleepContext(ctx, d)
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {

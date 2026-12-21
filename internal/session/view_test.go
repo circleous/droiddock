@@ -79,18 +79,18 @@ func TestViewPendingDeleteLabel(t *testing.T) {
 func TestViewNoticePrecedence(t *testing.T) {
 	s := baseState()
 	s.ErrorText = "launch Pixel_4: boom"
-	s.TrackerStatus = "adb server unreachable - booted state unavailable"
+	s.TrackerStatus = "adb server unreachable - Running state unavailable"
 	nodes := View(s)
 	if _, ok := nodeByLabel(nodes, "⚠ launch Pixel_4: boom"); !ok {
 		t.Fatalf("action notice should win: %+v", nodes)
 	}
-	if _, ok := nodeByLabel(nodes, "⚠ adb server unreachable - booted state unavailable"); ok {
+	if _, ok := nodeByLabel(nodes, "⚠ adb server unreachable - Running state unavailable"); ok {
 		t.Fatalf("tracker notice should be hidden while action notice exists")
 	}
 
 	s.ErrorText = ""
 	nodes = View(s)
-	if _, ok := nodeByLabel(nodes, "⚠ adb server unreachable - booted state unavailable"); !ok {
+	if _, ok := nodeByLabel(nodes, "⚠ adb server unreachable - Running state unavailable"); !ok {
 		t.Fatalf("tracker notice should show when action notice empty: %+v", nodes)
 	}
 

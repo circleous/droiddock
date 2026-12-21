@@ -80,7 +80,7 @@ Quit
 ```
 
 Stopped AVD submenu: Boot, Cold boot, Run without audio, Copy name, Delete…
-Booted AVD submenu: Shutdown, Copy name, Copy serial,
+Running AVD submenu: Shutdown, Copy name, Copy serial,
 Delete…
 
 Delete requires two clicks. The first click changes the item to
