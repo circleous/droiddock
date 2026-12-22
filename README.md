@@ -1,9 +1,10 @@
 # DroidDock
 
 DroidDock is a tray-only manager for Android emulators (AVDs) on macOS,
-Windows and Linux, built with Go and Fyne. It does the everyday Android tasks
-of [MiniSim](https://github.com/okwasniewski/MiniSim), and it never opens a
-window.
+Windows and Linux, built with Go and Fyne. Its menu is modelled on the Android
+menu of [MiniSim](https://github.com/okwasniewski/MiniSim), a native macOS menu
+bar app by Oskar Kwaśniewski for iOS simulators and Android emulators.
+DroidDock brings that menu to Windows and Linux.
 
 ## Features
 
