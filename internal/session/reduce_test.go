@@ -33,13 +33,6 @@ func baseEnv() environment.Env {
 	}
 }
 
-func baseEntries() []avd.Entry {
-	return []avd.Entry{
-		{Name: "Pixel_4", INIPath: "/avd/Pixel_4.ini", Dir: "/avd/Pixel_4.avd"},
-		{Name: "A16_Playstore", INIPath: "/avd/A16_Playstore.ini", Dir: "/avd/A16_Playstore.avd"},
-	}
-}
-
 var pixel4 = avd.Entry{Name: "Pixel_4", INIPath: "/avd/Pixel_4.ini", Dir: "/avd/Pixel_4.avd"}
 
 func baseState() State {

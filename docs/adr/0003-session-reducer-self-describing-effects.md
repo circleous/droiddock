@@ -6,7 +6,7 @@ Each Effect carries every input its I/O needs. A synchronous executor runs it an
 
 ## Considered Options
 
-- **A closure-per-event loop in the controller** (`PLAN.md` §3.1). Rejected: transitions were only reachable through a live `fyne.App`, and timers and side effects were entangled with state.
+- **A closure-per-event loop in the controller** (the original design). Rejected: transitions were only reachable through a live `fyne.App`, and timers and side effects were entangled with state.
 - **The controller translating each result into its own event kind** (this reducer's first version). Dropped:
   - The seven translations were written by hand in an untested adapter.
   - Session tests forged the result events, so a wrong translation would still pass every test. Reporting every stop as a Shutdown, for example, would have done that.

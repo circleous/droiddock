@@ -19,9 +19,9 @@ never opens a window.
 - Dismissible error row and an append-only log file.
 - The macOS menu bar icon is a template image, so it matches light and dark mode.
 
-There is no window, no polling loop and no shell invocation. Menu opens cost
-nothing: the menu is built ahead of time and rebuilt only when its content
-changes.
+There is no window, and nothing polls while the app is idle. Opening the menu
+costs nothing: the menu is built ahead of time and rebuilt only when its
+content changes.
 
 ## Requirements
 
@@ -61,12 +61,17 @@ go build -o droiddock .
 ./droiddock
 ```
 
+Or install it into `$(go env GOPATH)/bin`:
+
+```sh
+go install github.com/circleous/droiddock@latest
+```
+
 Only one instance can run per user. Launching a second copy detects the
 existing one through a lock file and exits immediately.
 
-The app opens no windows; click the tray icon. When running the raw binary on
-macOS, the OS may still show a Dock icon. The packaged app sets `LSUIElement`
-to hide it (see Packaging below).
+The app opens no windows and has no Dock icon; click its icon in the menu bar
+or system tray.
 
 ## Menu
 
@@ -82,8 +87,7 @@ Quit
 ```
 
 Stopped AVD submenu: Boot, Cold boot, Run without audio, Copy name, Delete…
-Running AVD submenu: Shutdown, Copy name, Copy serial,
-Delete…
+Running AVD submenu: Shutdown, Copy name, Copy serial, Delete…
 
 Delete requires two clicks. The first click changes the item to
 `Confirm delete <name>` for eight seconds; the second click stops the emulator
@@ -144,8 +148,9 @@ Items** leaves the file in place, so the checkmark stays on.
 fyne package -os darwin
 ```
 
-The generated `DroidDock.app` is a normal windowed bundle by default. To keep it
-tray-only, add `LSUIElement` and re-sign ad-hoc:
+DroidDock makes itself a menu bar app when it starts. Adding `LSUIElement` to
+the generated `DroidDock.app` tells macOS so before launch. Sign the bundle
+again after the change:
 
 ```sh
 /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" DroidDock.app/Contents/Info.plist
@@ -204,3 +209,7 @@ emulator.
 
 Runtime errors are appended to `droiddock.log` under the user cache directory
 (`~/Library/Caches/droiddock/droiddock.log` on macOS).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
