@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # A manual run builds every package but creates no release.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FYNE_TOOLS: v1.7.5
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        run: |
+          version=$(sed -n 's/^Version = "\(.*\)"$/\1/p' FyneApp.toml)
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match Version $version in FyneApp.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go install "fyne.io/tools/cmd/fyne@$FYNE_TOOLS"
+      - name: Package a universal app
+        run: |
+          GOARCH=arm64 fyne build --release -o build/droiddock-arm64
+          GOARCH=amd64 fyne build --release -o build/droiddock-amd64
+          lipo -create -output build/droiddock build/droiddock-arm64 build/droiddock-amd64
+          fyne package -os darwin --release --exe build/droiddock
+          # fyne package cannot set LSUIElement. Editing Info.plist breaks the
+          # bundle signature, so the bundle is signed again ad hoc.
+          /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" DroidDock.app/Contents/Info.plist
+          codesign --force --deep -s - DroidDock.app
+          ditto -c -k --keepParent DroidDock.app DroidDock-macos-universal.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-universal
+          path: DroidDock-macos-universal.zip
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        include:
+          - goarch: amd64
+            cc: x86_64-w64-mingw32-clang
+          - goarch: arm64
+            cc: aarch64-w64-mingw32-clang
+    env:
+      LLVM_MINGW: "20261215"
+      LLVM_MINGW_SHA256: 3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go install "fyne.io/tools/cmd/fyne@$env:FYNE_TOOLS"
+      # llvm-mingw runs on x64 and compiles C for both x64 and ARM64, so one
+      # runner builds both Windows packages.
+      - name: Install llvm-mingw
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $name = "llvm-mingw-$env:LLVM_MINGW-ucrt-x86_64"
+          $zip = "$env:RUNNER_TEMP\$name.zip"
+          Invoke-WebRequest "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW/$name.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:LLVM_MINGW_SHA256) { throw "llvm-mingw checksum is $hash, expected $env:LLVM_MINGW_SHA256" }
+          tar -xf $zip -C $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\$name\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Package
+        shell: bash
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc }}
+          CGO_ENABLED: "1"
+        run: |
+          fyne package -os windows --release
+          mv DroidDock.exe "DroidDock-windows-$GOARCH.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ matrix.goarch }}
+          path: DroidDock-windows-${{ matrix.goarch }}.exe
+
+  linux:
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - goarch: amd64
+            runner: ubuntu-24.04
+          - goarch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go install "fyne.io/tools/cmd/fyne@$FYNE_TOOLS"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc libgl1-mesa-dev xorg-dev libxkbcommon-dev
+      - name: Package
+        run: |
+          fyne package -os linux --release
+          mv DroidDock.tar.xz "DroidDock-linux-${{ matrix.goarch }}.tar.xz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.goarch }}
+          path: DroidDock-linux-${{ matrix.goarch }}.tar.xz
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create a draft release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "DroidDock $VERSION" --generate-notes -- *
