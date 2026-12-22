@@ -71,6 +71,8 @@ func logPath() string {
 }
 
 func main() {
+	keepOutOfAppSwitcher()
+
 	lock, err := singleinstance.Acquire()
 	switch {
 	case errors.Is(err, singleinstance.ErrAlreadyRunning):
