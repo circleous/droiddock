@@ -190,6 +190,28 @@ fyne package -os linux
 
 A tray host must be running. GNOME needs an AppIndicator extension for this.
 
+### Releases
+
+The Release workflow in `.github/workflows/release.yml` builds every package
+and attaches them to a draft GitHub release. To make a release, set `Version`
+in `FyneApp.toml`, commit it, and push a tag with the same version:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow stops if the tag and `Version` differ. It builds these files:
+
+- `DroidDock-macos-universal.zip`, an ad-hoc signed app for Apple silicon and
+  Intel Macs
+- `DroidDock-windows-amd64.exe` and `DroidDock-windows-arm64.exe`
+- `DroidDock-linux-amd64.tar.xz` and `DroidDock-linux-arm64.tar.xz`
+- `SHA256SUMS.txt`, with the checksum of each file
+
+Check the draft on the Releases page, then publish it. A manual run of the
+workflow from the Actions tab builds the same files without a release.
+
 ## Development
 
 ```sh
