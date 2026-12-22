@@ -2,8 +2,6 @@ package adb
 
 import (
 	"context"
-	"fmt"
-	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -92,7 +90,7 @@ func Track(ctx context.Context, adbPath, addr string, reports Reports) {
 	tracker{
 		addr:         addr,
 		hasADB:       isRegularFile(adbPath),
-		ensureServer: Bridge{ADBPath: adbPath}.ensureServer,
+		ensureServer: func(ctx context.Context) error { return startServer(ctx, adbPath) },
 		sleep:        sleepContext,
 	}.run(ctx, reports)
 }
@@ -149,81 +147,16 @@ func (t tracker) run(ctx context.Context, reports Reports) {
 // for every frame the server sends, including empty frames (with nil).
 // It returns when ctx is cancelled or the connection fails.
 func streamTrackDevices(ctx context.Context, addr string, onDevices func([]Device)) error {
-	dialer := net.Dialer{Timeout: 2 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	conn, release, err := openService(ctx, addr, trackRequest)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-done:
-		}
-	}()
-
-	request := fmt.Sprintf("%04x%s", len(trackRequest), trackRequest)
-	if _, err := io.WriteString(conn, request); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
-	}
-
-	var status [4]byte
-	if _, err := io.ReadFull(conn, status[:]); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
-	}
-	if string(status[:]) != "OKAY" {
-		return fmt.Errorf("adb tracker rejected request: %s", readFail(conn))
-	}
-
+	defer release()
 	for {
-		var lengthBuf [4]byte
-		if _, err := io.ReadFull(conn, lengthBuf[:]); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return err
-		}
-		length, err := strconv.ParseUint(string(lengthBuf[:]), 16, 32)
+		payload, err := readFrame(conn)
 		if err != nil {
-			return fmt.Errorf("invalid tracker frame length %q: %w", lengthBuf[:], err)
+			return ctxErr(ctx, err)
 		}
-
-		var payload []byte
-		if length > 0 {
-			payload = make([]byte, length)
-			if _, err := io.ReadFull(conn, payload); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				return err
-			}
-		}
-		onDevices(ParseDevices(string(payload)))
+		onDevices(ParseDevices(payload))
 	}
-}
-
-func readFail(conn net.Conn) string {
-	var lengthBuf [4]byte
-	if _, err := io.ReadFull(conn, lengthBuf[:]); err != nil {
-		return "unknown error"
-	}
-	length, err := strconv.ParseUint(string(lengthBuf[:]), 16, 32)
-	if err != nil {
-		return "unknown error"
-	}
-	msg := make([]byte, length)
-	if _, err := io.ReadFull(conn, msg); err != nil {
-		return "unknown error"
-	}
-	return strings.TrimSpace(string(msg))
 }

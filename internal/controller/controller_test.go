@@ -69,6 +69,8 @@ func testEnv() environment.Env {
 		AVDHome:       "/avd",
 		ADBServerAddr: "127.0.0.1:5037",
 		ConfigPath:    "/cfg/config.toml",
+
+		ConsoleTokenPath: "/home/me/.emulator_console_auth_token",
 	}
 }
 
@@ -244,7 +246,8 @@ func TestConfirmedDeleteOfRunningAVDStopsDeletesAndRescans(t *testing.T) {
 	if got := h.exec.ranKinds(before); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ran %v, want %v", got, want)
 	}
-	if stop := h.exec.ran[before]; stop.Serial != "emulator-5554" || stop.ADBPath != "/sdk/adb" {
+	if stop := h.exec.ran[before]; stop.Serial != "emulator-5554" || stop.Addr != "127.0.0.1:5037" ||
+		stop.TokenPath != "/home/me/.emulator_console_auth_token" {
 		t.Fatalf("stop effect = %+v", stop)
 	}
 	if got := labels(h.menu); !reflect.DeepEqual(got, []string{"○ A16_Playstore", "Settings", "Quit"}) {

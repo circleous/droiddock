@@ -25,20 +25,20 @@ type fakePorts struct {
 	copied  []string
 	edited  []string
 	launch  []any
-	adbArgs [][2]string
+	adbArgs [][]string
 	login   bool
 }
 
 func (f *fakePorts) ports() executor.Ports {
 	return executor.Ports{
-		AvdName: func(adbPath, serial string) (string, error) {
+		AvdName: func(tokenPath, serial string) (string, error) {
 			f.calls = append(f.calls, "avd-name")
-			f.adbArgs = append(f.adbArgs, [2]string{adbPath, serial})
+			f.adbArgs = append(f.adbArgs, []string{tokenPath, serial})
 			return f.name, f.err
 		},
-		Stop: func(adbPath, serial string) error {
+		Stop: func(addr, tokenPath, serial string) error {
 			f.calls = append(f.calls, "stop")
-			f.adbArgs = append(f.adbArgs, [2]string{adbPath, serial})
+			f.adbArgs = append(f.adbArgs, []string{addr, tokenPath, serial})
 			return f.err
 		},
 		Launch: func(path, name string, variant emulator.Variant, flags []string) error {
@@ -156,14 +156,14 @@ func TestRunOpenEditorStopsWhenConfigCannotBeCreated(t *testing.T) {
 func TestRunPassesEffectInputsToPorts(t *testing.T) {
 	f := &fakePorts{name: "Pixel_4"}
 
-	lookup := run(t, f, session.Effect{Kind: session.EffectLookupAvdName, ADBPath: "/sdk/adb", Serial: "emulator-5554"})
+	lookup := run(t, f, session.Effect{Kind: session.EffectLookupAvdName, TokenPath: "/home/me/token", Serial: "emulator-5554"})
 	if lookup.Name != "Pixel_4" || lookup.Err != nil {
 		t.Fatalf("lookup = %+v", lookup)
 	}
-	run(t, f, session.Effect{Kind: session.EffectStopEmulator, ADBPath: "/other/adb", Serial: "emulator-5556"})
-	wantADB := [][2]string{{"/sdk/adb", "emulator-5554"}, {"/other/adb", "emulator-5556"}}
+	run(t, f, session.Effect{Kind: session.EffectStopEmulator, Addr: "10.0.0.2:5038", TokenPath: "/home/me/token", Serial: "emulator-5556"})
+	wantADB := [][]string{{"/home/me/token", "emulator-5554"}, {"10.0.0.2:5038", "/home/me/token", "emulator-5556"}}
 	if !reflect.DeepEqual(f.adbArgs, wantADB) {
-		t.Fatalf("adb calls = %v, want %v", f.adbArgs, wantADB)
+		t.Fatalf("emulator calls = %v, want %v", f.adbArgs, wantADB)
 	}
 
 	run(t, f, session.Effect{

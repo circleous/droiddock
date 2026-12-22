@@ -51,11 +51,12 @@ type Effect struct {
 	Kind  EffectKind
 	Epoch uint64
 
-	ADBPath      string      // StartTracker, LookupAvdName, StopEmulator
+	ADBPath      string      // StartTracker
 	EmulatorPath string      // LaunchEmulator
 	AVDHome      string      // ScanAVDs
 	ConfigPath   string      // OpenEditor
-	Addr         string      // StartTracker
+	Addr         string      // StartTracker, StopEmulator
+	TokenPath    string      // LookupAvdName, StopEmulator
 	Serial       string      // LookupAvdName, StopEmulator
 	Name         string      // LaunchEmulator, ArmDeleteTimer
 	Variant      Variant     // LaunchEmulator

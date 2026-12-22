@@ -28,6 +28,8 @@ func baseEnv() environment.Env {
 		ADBServerAddr: "127.0.0.1:5037",
 		LaunchFlags:   []string{"-no-boot-anim"},
 		ConfigPath:    "/cfg/config.toml",
+
+		ConsoleTokenPath: "/home/me/.emulator_console_auth_token",
 	}
 }
 
@@ -151,11 +153,12 @@ func TestApplyShutdownCopyRefreshEdit(t *testing.T) {
 			t.Fatalf("shutdown should clear pending delete")
 		}
 		want := []Effect{{
-			Kind:    EffectStopEmulator,
-			Epoch:   s.Epoch,
-			ADBPath: "/sdk/platform-tools/adb",
-			Serial:  "emulator-5554",
-			Purpose: StopShutdown,
+			Kind:      EffectStopEmulator,
+			Epoch:     s.Epoch,
+			Addr:      "127.0.0.1:5037",
+			TokenPath: "/home/me/.emulator_console_auth_token",
+			Serial:    "emulator-5554",
+			Purpose:   StopShutdown,
 		}}
 		if !reflect.DeepEqual(effects, want) {
 			t.Fatalf("effects = %#v, want %#v", effects, want)
@@ -324,8 +327,8 @@ func TestApplyDevicesChangedAndLookupLifecycle(t *testing.T) {
 		t.Fatalf("a device frame changed the tracker notice: %q", next.TrackerStatus)
 	}
 	wantLookups := []Effect{
-		{Kind: EffectLookupAvdName, Epoch: s.Epoch, ADBPath: "/sdk/platform-tools/adb", Serial: "emulator-5554"},
-		{Kind: EffectLookupAvdName, Epoch: s.Epoch, ADBPath: "/sdk/platform-tools/adb", Serial: "emulator-5556"},
+		{Kind: EffectLookupAvdName, Epoch: s.Epoch, TokenPath: "/home/me/.emulator_console_auth_token", Serial: "emulator-5554"},
+		{Kind: EffectLookupAvdName, Epoch: s.Epoch, TokenPath: "/home/me/.emulator_console_auth_token", Serial: "emulator-5556"},
 	}
 	if !reflect.DeepEqual(lookups, wantLookups) {
 		t.Fatalf("effects = %#v, want %#v", lookups, wantLookups)
@@ -395,27 +398,6 @@ func TestApplyDismissedTrackerNoticeStaysDismissed(t *testing.T) {
 	s, _ = Apply(s, Event{Kind: EventConnection, Epoch: s.Epoch, Connection: adb.Unreachable})
 	if s.TrackerStatus == "" {
 		t.Fatal("a new connection failure must show the notice again")
-	}
-}
-
-func TestApplyLookupWithoutADBSetsNotice(t *testing.T) {
-	s := baseState()
-	s, lookup := emit(t, s, Event{
-		Kind:    EventDevicesChanged,
-		Epoch:   s.Epoch,
-		Devices: []adb.Device{{Serial: "emulator-5554", State: "device"}},
-	})
-
-	next, effects := Apply(s, Done(lookup, Outcome{Err: testNotFound("adb not found at /sdk/adb")}))
-	want := "adb not found at /sdk/adb - Running state unavailable"
-	if next.ErrorText != want {
-		t.Fatalf("notice = %q, want %q", next.ErrorText, want)
-	}
-	if wantLog := []Effect{{Kind: EffectLog, Epoch: s.Epoch, Message: want}}; !reflect.DeepEqual(effects, wantLog) {
-		t.Fatalf("effects = %#v, want %#v", effects, wantLog)
-	}
-	if next.Running.resolving["emulator-5554"] {
-		t.Fatal("failed lookup must clear in-flight state")
 	}
 }
 
@@ -507,12 +489,13 @@ func TestApplyConfirmedDeleteOfRunningAVD(t *testing.T) {
 
 	confirmed, stop := confirmDelete(t, s, "Pixel_4")
 	wantStop := Effect{
-		Kind:    EffectStopEmulator,
-		Epoch:   s.Epoch,
-		ADBPath: "/sdk/platform-tools/adb",
-		Serial:  "emulator-5554",
-		Purpose: StopForDelete,
-		Entry:   pixel4,
+		Kind:      EffectStopEmulator,
+		Epoch:     s.Epoch,
+		Addr:      "127.0.0.1:5037",
+		TokenPath: "/home/me/.emulator_console_auth_token",
+		Serial:    "emulator-5554",
+		Purpose:   StopForDelete,
+		Entry:     pixel4,
 	}
 	if !reflect.DeepEqual(stop, wantStop) {
 		t.Fatalf("confirm effect = %#v, want %#v", stop, wantStop)

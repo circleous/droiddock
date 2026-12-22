@@ -9,6 +9,8 @@ never opens a window.
 
 - Lists AVDs directly from the AVD home (`*.ini` files), no `emulator` spawn.
 - Live running state from a single `host:track-devices` socket to the adb server.
+- Name lookups and shutdown through the emulator console; the adb program is
+  only run to start the adb server.
 - Boot, cold boot (`-no-snapshot`) and run without audio (`-no-audio`).
 - Shut down a running emulator.
 - Copy an AVD name or adb serial.
@@ -187,6 +189,18 @@ GOOS=linux go build ./internal/...
 ```
 
 The Fyne entry point itself needs cgo and must be built on each target OS.
+
+The emulator console tests in `internal/adb` drive a real emulator and skip
+without one. Start an emulator and name it:
+
+```sh
+emulator -avd Pixel_4 -no-window -no-audio -read-only -no-snapshot-save &
+DROIDDOCK_TEST_EMULATOR=emulator-5554 DROIDDOCK_TEST_AVD=Pixel_4 \
+  go test -run Emulator ./internal/adb/
+```
+
+Add `DROIDDOCK_TEST_STOP=1` to also test shutting it down; that stops the
+emulator.
 
 Runtime errors are appended to `droiddock.log` under the user cache directory
 (`~/Library/Caches/droiddock/droiddock.log` on macOS).

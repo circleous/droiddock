@@ -107,6 +107,8 @@ adbServerPort = 5038
 		ADBServerAddr: "10.0.0.2:5038",
 		LaunchFlags:   []string{"-no-boot-anim"},
 		ConfigPath:    path,
+
+		ConsoleTokenPath: filepath.Join("/home/me", ".emulator_console_auth_token"),
 	}
 	if !reflect.DeepEqual(env, want) {
 		t.Fatalf("Load() = %+v, want %+v", env, want)
@@ -149,8 +151,8 @@ func TestLoadReportsMissingInputs(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "user home directory unavailable") {
 			t.Fatalf("error = %v", err)
 		}
-		if env.AVDHome != "" {
-			t.Fatalf("AVD home = %q, want none instead of a relative path", env.AVDHome)
+		if env.AVDHome != "" || env.ConsoleTokenPath != "" {
+			t.Fatalf("AVD home %q, console token %q; want neither instead of a relative path", env.AVDHome, env.ConsoleTokenPath)
 		}
 	})
 

@@ -94,11 +94,12 @@ func applyCommand(s State, ev Event) (State, []Effect) {
 	case menu.CmdShutdown:
 		s.pendingDelete = pendingDelete{}
 		return s, []Effect{{
-			Kind:    EffectStopEmulator,
-			Epoch:   s.Epoch,
-			ADBPath: s.Env.ADBPath,
-			Serial:  ev.Arg,
-			Purpose: StopShutdown,
+			Kind:      EffectStopEmulator,
+			Epoch:     s.Epoch,
+			Addr:      s.Env.ADBServerAddr,
+			TokenPath: s.Env.ConsoleTokenPath,
+			Serial:    ev.Arg,
+			Purpose:   StopShutdown,
 		}}
 	case menu.CmdCopyName, menu.CmdCopySerial:
 		return s, []Effect{{Kind: EffectCopyText, Epoch: s.Epoch, Text: ev.Arg}}
@@ -140,12 +141,13 @@ func applyDelete(s State, name string) (State, []Effect) {
 	}
 	if serial := s.Running.serialFor(name); serial != "" {
 		return s, []Effect{{
-			Kind:    EffectStopEmulator,
-			Epoch:   s.Epoch,
-			ADBPath: s.Env.ADBPath,
-			Serial:  serial,
-			Purpose: StopForDelete,
-			Entry:   entry,
+			Kind:      EffectStopEmulator,
+			Epoch:     s.Epoch,
+			Addr:      s.Env.ADBServerAddr,
+			TokenPath: s.Env.ConsoleTokenPath,
+			Serial:    serial,
+			Purpose:   StopForDelete,
+			Entry:     entry,
 		}}
 	}
 	return s, []Effect{{Kind: EffectDeleteFiles, Epoch: s.Epoch, Entry: entry}}
@@ -168,9 +170,6 @@ func applyDone(s State, effect Effect, outcome Outcome) (State, []Effect) {
 		return s, nil
 	case EffectLookupAvdName:
 		s.Running = s.Running.applyLookup(effect.Serial, outcome.Name, err)
-		if errors.Is(err, fs.ErrNotExist) {
-			return setNotice(s, err.Error()+" - Running state unavailable")
-		}
 		return s, nil
 	case EffectLaunchEmulator:
 		return noticeOnError(s, err, "launch "+effect.Name)
@@ -254,10 +253,10 @@ func applyDevicesChanged(s State, ev Event) (State, []Effect) {
 	effects := make([]Effect, 0, len(lookups))
 	for _, serial := range lookups {
 		effects = append(effects, Effect{
-			Kind:    EffectLookupAvdName,
-			Epoch:   s.Epoch,
-			ADBPath: s.Env.ADBPath,
-			Serial:  serial,
+			Kind:      EffectLookupAvdName,
+			Epoch:     s.Epoch,
+			TokenPath: s.Env.ConsoleTokenPath,
+			Serial:    serial,
 		})
 	}
 	return s, effects

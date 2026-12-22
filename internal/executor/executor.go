@@ -24,8 +24,8 @@ import (
 // emulator programs, the desktop editor and clipboard, and the OS list of
 // programs started at login.
 type Ports struct {
-	AvdName    func(adbPath, serial string) (string, error)
-	Stop       func(adbPath, serial string) error
+	AvdName    func(tokenPath, serial string) (string, error)
+	Stop       func(addr, tokenPath, serial string) error
 	Launch     func(emulatorPath, avdName string, variant emulator.Variant, extraFlags []string) error
 	OpenEditor func(path string) error
 	Copy       func(text string)
@@ -39,11 +39,11 @@ type Ports struct {
 // the OS list of programs started at login.
 func Production(copyText func(string), login autostart.Login) Ports {
 	return Ports{
-		AvdName: func(adbPath, serial string) (string, error) {
-			return adb.Bridge{ADBPath: adbPath}.AvdName(context.Background(), serial)
+		AvdName: func(tokenPath, serial string) (string, error) {
+			return adb.Bridge{TokenPath: tokenPath}.AvdName(context.Background(), serial)
 		},
-		Stop: func(adbPath, serial string) error {
-			return adb.Bridge{ADBPath: adbPath}.Stop(context.Background(), serial)
+		Stop: func(addr, tokenPath, serial string) error {
+			return adb.Bridge{Addr: addr, TokenPath: tokenPath}.Stop(context.Background(), serial)
 		},
 		Launch:     emulator.Launch,
 		OpenEditor: platform.OpenInEditor,
@@ -72,13 +72,13 @@ func (x Executor) Run(effect session.Effect) session.Outcome {
 		env, err := environment.Load(x.Inputs)
 		return session.Outcome{Env: env, Err: err}
 	case session.EffectLookupAvdName:
-		name, err := x.Ports.AvdName(effect.ADBPath, effect.Serial)
+		name, err := x.Ports.AvdName(effect.TokenPath, effect.Serial)
 		return session.Outcome{Name: name, Err: err}
 	case session.EffectLaunchEmulator:
 		variant := emulator.Variant(effect.Variant)
 		return session.Outcome{Err: x.Ports.Launch(effect.EmulatorPath, effect.Name, variant, effect.ExtraFlags)}
 	case session.EffectStopEmulator:
-		return session.Outcome{Err: x.Ports.Stop(effect.ADBPath, effect.Serial)}
+		return session.Outcome{Err: x.Ports.Stop(effect.Addr, effect.TokenPath, effect.Serial)}
 	case session.EffectDeleteFiles:
 		return session.Outcome{Err: avd.Delete(effect.Entry)}
 	case session.EffectScanAVDs:

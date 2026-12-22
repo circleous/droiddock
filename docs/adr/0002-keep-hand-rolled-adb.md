@@ -1,8 +1,8 @@
 # Keep the hand-rolled adb module
 
-DroidDock talks to adb through its own `internal/adb` module. It reads the device list from a `host:track-devices` socket it speaks itself, and runs the adb program for everything else. We considered replacing it with a Go adb library and kept it, because none covers what DroidDock needs.
+DroidDock talks to adb and to emulators through its own `internal/adb` module. It speaks two protocols itself: the adb server protocol, for `host:track-devices` and `host:devices`, and the emulator console, for an AVD's name and for shutting an emulator down. It runs the adb program only to start the adb server. We considered replacing the module with a Go adb library and kept it, because none covers what DroidDock needs.
 
-`adb emu avd name` and `adb emu kill` are not adb server services. The adb program connects to the emulator's console port itself and authenticates with `~/.emulator_console_auth_token`. So a library that speaks the server protocol would still leave both behind the adb program. The only hand-rolled protocol code left is the track-devices framing, and it is tested against a fake server.
+`adb emu avd name` and `adb emu kill` are not adb server services. The adb program connects to the emulator's console port itself and authenticates with `~/.emulator_console_auth_token`. So a library that speaks the server protocol would still leave both behind the adb program. DroidDock speaks the console directly instead. Its tests run against a real emulator, because a fake console would only repeat what the code already assumes; the reply parser is tested on sessions recorded from one.
 
 ## Considered Options
 
@@ -15,3 +15,7 @@ DroidDock talks to adb through its own `internal/adb` module. It reads the devic
 - **github.com/electricbubble/gadb** (v0.1.0). Rejected:
   - It has no device tracking, so Running would need polling.
   - It has no `start-server` and takes no `context`.
+- **github.com/codeskyblue/go-adbkit** for the emulator console (an untagged commit from December 2026). Rejected:
+  - Its console client is a handler inside the library's own adb bridge. The reply goes into an unexported buffer, so nothing outside the package can read it.
+  - It exists only in an untagged commit, and using it would pull in the whole module for about 150 lines.
+- **The emulator's gRPC interface** (port 8554). Rejected: it needs gRPC, protobuf and the emulator's `.proto` files for two commands.
