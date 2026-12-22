@@ -30,7 +30,10 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-15
+    # The free arm64 macOS pool often leaves jobs without a runner. The Intel
+    # pool picks them up, and an Intel Mac builds both halves of the universal
+    # app. GitHub plans to retire macos-15-intel in 2027.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
