@@ -1,6 +1,6 @@
 // Package executor runs session effects that do their work once and report an
-// outcome. Long-lived effects (the tracker, the delete confirmation timer)
-// belong to the controller.
+// outcome. The controller runs the long-lived effects, which are the Tracker
+// and the Delete confirmation timer.
 package executor
 
 import (
@@ -20,9 +20,9 @@ import (
 	"github.com/circleous/droiddock/internal/session"
 )
 
-// Ports are the dependencies that cannot run inside a test: the adb and
-// emulator programs, the desktop editor and clipboard, and the OS list of
-// programs started at login.
+// Ports are the dependencies that cannot run inside a test: emulator consoles
+// and the adb server, the emulator program, the desktop editor and clipboard,
+// and the OS list of programs started at login.
 type Ports struct {
 	AvdName    func(tokenPath, serial string) (string, error)
 	Stop       func(addr, tokenPath, serial string) error
@@ -34,9 +34,9 @@ type Ports struct {
 	SetStartAtLogin func(on bool) error
 }
 
-// Production wires the real adb, emulator and editor. The clipboard comes
-// from the caller, which owns the GUI, and login names this program's entry in
-// the OS list of programs started at login.
+// Production returns the Ports that DroidDock runs with. The caller passes the
+// clipboard writer, because the caller owns the GUI. login names this
+// program's entry in the OS list of programs started at login.
 func Production(copyText func(string), login autostart.Login) Ports {
 	return Ports{
 		AvdName: func(tokenPath, serial string) (string, error) {
@@ -55,16 +55,17 @@ func Production(copyText func(string), login autostart.Login) Ports {
 }
 
 // Executor runs run-once effects. Run is safe to call concurrently. The
-// config file, AVD files and the log file are used directly instead of
-// through Ports, because tests can point them at a temp directory.
+// Executor reads and writes the config file, AVD files and log file itself
+// instead of through Ports, because tests can point them at a temporary
+// directory.
 type Executor struct {
 	Ports   Ports
 	Inputs  environment.Inputs
 	LogPath string // empty disables logging
 }
 
-// Run performs effect and returns its raw outcome, blocking until the work is
-// done: for LaunchEmulator, until the emulator exits. It does not run
+// Run performs effect and returns its raw outcome. It blocks until the work is
+// done, which for LaunchEmulator is when the emulator exits. It does not run
 // StartTracker or ArmDeleteTimer.
 func (x Executor) Run(effect session.Effect) session.Outcome {
 	switch effect.Kind {

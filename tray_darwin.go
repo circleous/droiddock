@@ -13,18 +13,18 @@ import "C"
 
 import "github.com/go-gl/glfw/v3.4/glfw"
 
-// keepOutOfAppSwitcher makes DroidDock an accessory app: a menu bar item with
-// no Dock icon and no place in Cmd-Tab, whether it runs from its bundle or as
-// a plain binary.
+// keepOutOfAppSwitcher makes DroidDock an accessory app, which has a menu bar
+// item but no Dock icon and no place in Cmd-Tab. It does this for the bundle
+// and for a plain binary.
 //
-// Once the app has launched, GLFW makes it a regular app, which overrides
-// LSUIElement in the bundle's Info.plist, unless GLFW's COCOA_MENUBAR init
-// hint is off. With the hint off, a plain binary keeps the prohibited policy
-// it starts with, under which macOS does not let an app create windows or
-// become active, and Fyne creates a hidden window for the tray. So the
-// accessory policy, which LSUIElement gives the bundle, is set here as well.
-// The hint only counts before GLFW starts, so call this on the main thread
-// before Fyne creates the app.
+// After launch, GLFW changes the app to a regular app unless its COCOA_MENUBAR
+// init hint is off. That change overrides LSUIElement in the bundle's
+// Info.plist. With the hint off, a plain binary keeps the prohibited policy
+// that it starts with. Under that policy macOS does not let an app create
+// windows or become active, and Fyne creates a hidden window for the tray. So
+// this function also sets the accessory policy, which LSUIElement gives only
+// to the bundle. GLFW reads the hint only when it starts, so call this on the
+// main thread before Fyne creates the app.
 func keepOutOfAppSwitcher() {
 	glfw.InitHint(glfw.CocoaMenubar, glfw.False)
 	C.makeAccessoryApp()

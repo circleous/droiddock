@@ -17,8 +17,8 @@ type Entry struct {
 }
 
 // List returns the AVDs found in avdHome, sorted by name. A missing AVD home
-// yields no entries and no error. Entries whose .ini points at a missing
-// directory are still listed, matching the emulator's own behaviour.
+// gives no entries and no error. List still returns an entry whose .ini file
+// points at a missing directory, as the emulator does.
 func List(avdHome string) ([]Entry, error) {
 	dirEntries, err := os.ReadDir(avdHome)
 	if err != nil {
@@ -59,7 +59,8 @@ func List(avdHome string) ([]Entry, error) {
 	return entries, nil
 }
 
-// parseIniPath returns the first absolute-looking path= value, or "".
+// parseIniPath returns the value of the first path= line, or "" when there is
+// none.
 func parseIniPath(data []byte) string {
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)

@@ -9,9 +9,9 @@ import (
 // running tracks which adb serials are live, which of them have been resolved
 // to an AVD name, and which lookups are in flight.
 type running struct {
-	states    map[string]string // live serial -> last adb state
-	names     map[string]string // live serial -> AVD name
-	resolving map[string]bool   // live serial -> lookup in flight
+	states    map[string]string // each live serial's last adb state
+	names     map[string]string // each live serial's AVD name
+	resolving map[string]bool   // live serials with a name lookup in flight
 }
 
 func (r running) applyDevices(devices []adb.Device) (running, []string) {
@@ -89,8 +89,9 @@ func (r running) serialFor(name string) string {
 	return serial
 }
 
-// hasUnmappedEmulator reports whether any live emulator-* serial has not been
-// mapped to an AVD name. Confirm-delete refuses while this is true.
+// hasUnmappedEmulator reports whether any live emulator-* serial has no AVD
+// name yet. Apply refuses to confirm a delete while this is true, because that
+// emulator could be running the AVD that is being deleted.
 func (r running) hasUnmappedEmulator() bool {
 	for serial := range r.states {
 		if !strings.HasPrefix(serial, "emulator-") {

@@ -12,9 +12,9 @@ type pendingDelete struct {
 	gen  uint64
 }
 
-// State is the complete session state. It is a value: Apply returns a new one
-// and never mutates its input. The zero State is a Session before its first
-// Environment load.
+// State is the complete session state. It is a value type. Apply returns a
+// new State and never changes its input. The zero State is a Session before
+// its first Environment load.
 type State struct {
 	Epoch         uint64
 	Env           environment.Env

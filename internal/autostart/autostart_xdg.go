@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// path follows the XDG Autostart specification: desktop sessions start every
-// entry in $XDG_CONFIG_HOME/autostart at login. A relative XDG_CONFIG_HOME is
-// ignored, as the XDG Base Directory specification requires.
+// path follows the XDG Autostart specification, under which desktop sessions
+// start every entry in $XDG_CONFIG_HOME/autostart at login. It ignores a
+// relative XDG_CONFIG_HOME, as the XDG Base Directory specification requires.
 func (l Login) path() (string, error) {
 	dir := l.Lookup("XDG_CONFIG_HOME")
 	if !filepath.IsAbs(dir) {

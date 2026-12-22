@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// path is a per-user LaunchAgent. launchd loads it at the next login and
-// RunAtLoad starts the program once.
+// path returns the file of a per-user LaunchAgent. launchd loads the file at
+// the next login, and RunAtLoad starts the program once.
 func (l Login) path() (string, error) {
 	if l.Home == "" {
 		return "", errNoHome

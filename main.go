@@ -35,9 +35,9 @@ func trayIcon(goos string) fyne.Resource {
 	return fyne.NewStaticResource("Icon.png", iconPNG)
 }
 
-// processInputs gathers the facts about this process that the Environment is
-// resolved from. A directory the OS cannot name becomes "", which the
-// Environment reports as a Notice.
+// processInputs gathers the facts about this process that the environment
+// module resolves the Environment from. A directory that the OS cannot name
+// becomes "", which the Environment reports as a Notice.
 func processInputs(home string) environment.Inputs {
 	in := environment.Inputs{Lookup: os.Getenv, Home: home}
 	if dir, err := os.UserConfigDir(); err == nil {
@@ -48,8 +48,8 @@ func processInputs(home string) environment.Inputs {
 
 // loginItem is this program's entry in the OS list of programs started at
 // login. It names the running executable with symlinks resolved, so the entry
-// does not break when a link to it moves. An unknown executable leaves Exe ""
-// and turning the setting on reports that.
+// does not break when a link to it moves. When the executable is unknown, Exe
+// is "", and turning the setting on reports an error.
 func loginItem(home string) autostart.Login {
 	login := autostart.Login{ID: appID, Name: "DroidDock", Home: home, Lookup: os.Getenv}
 	if exe, err := os.Executable(); err == nil {
@@ -60,8 +60,8 @@ func loginItem(home string) autostart.Login {
 	return login
 }
 
-// logPath is where Notices are appended, or "" when the OS names no cache
-// directory.
+// logPath returns the file that DroidDock appends Notices to, or "" when the
+// OS names no cache directory.
 func logPath() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {

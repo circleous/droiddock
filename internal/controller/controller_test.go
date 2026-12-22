@@ -114,8 +114,8 @@ func (h *harness) settle() {
 	}
 }
 
-// click finds the item at path (top-level label, then submenu labels) in the
-// current tray menu, triggers it and settles.
+// click finds the item at path in the current tray menu, triggers it and
+// settles. path is a top-level label followed by submenu labels.
 func (h *harness) click(path ...string) {
 	h.t.Helper()
 	item := h.find(path...)

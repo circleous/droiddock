@@ -2,6 +2,6 @@
 
 package main
 
-// keepOutOfAppSwitcher has nothing to do outside macOS: GLFW changes the
-// activation policy only there.
+// keepOutOfAppSwitcher does nothing outside macOS, because GLFW changes the
+// activation policy only on macOS.
 func keepOutOfAppSwitcher() {}

@@ -28,8 +28,8 @@ func (e *notFoundError) Is(target error) bool {
 	return target == fs.ErrNotExist
 }
 
-// LaunchArgs builds the emulator argv: @name, then the variant flag, then the
-// configured extra flags.
+// LaunchArgs builds the emulator's argument list: @name, then the variant
+// flag, then the configured extra flags.
 func LaunchArgs(avdName string, variant Variant, extraFlags []string) []string {
 	args := make([]string, 0, len(extraFlags)+2)
 	args = append(args, "@"+avdName)

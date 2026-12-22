@@ -20,8 +20,8 @@ type StopPurpose int
 
 const (
 	StopShutdown StopPurpose = iota
-	// StopForDelete is the first half of a confirmed delete: the AVD in
-	// Effect.Entry is removed once the emulator has stopped.
+	// StopForDelete is the first half of a confirmed delete. Once the emulator
+	// has stopped, Apply emits DeleteFiles for the AVD in Effect.Entry.
 	StopForDelete
 )
 
@@ -66,7 +66,7 @@ type Effect struct {
 	Text         string      // CopyText
 	Gen          uint64      // ArmDeleteTimer
 	Message      string      // Log
-	StartAtLogin bool        // SetStartAtLogin: the setting to write
+	StartAtLogin bool        // SetStartAtLogin, the setting to write
 }
 
 // Outcome is the raw result of running one Effect.

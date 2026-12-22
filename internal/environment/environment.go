@@ -1,6 +1,7 @@
 // Package environment resolves the Environment a Session runs with: the SDK
-// root, AVD home, adb server address and launch flags. It reads the config
-// file but never the process: the caller passes in everything else.
+// root, AVD home, adb server address, launch flags, config file and emulator
+// console token file. It reads the config file but nothing else about the
+// process. The caller passes in everything else.
 package environment
 
 import (

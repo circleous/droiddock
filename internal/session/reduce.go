@@ -48,9 +48,9 @@ func Apply(s State, ev Event) (State, []Effect) {
 // Tracker connection.
 //
 // Operation results report something that already happened, and each Effect
-// carries everything its next step needs, so they always apply. A Delete
-// confirmation timer is matched by its generation, which never repeats within
-// a Session. Commands and rescans are never stale.
+// carries everything its next step needs, so they always apply. stale matches
+// a Delete confirmation timer by its generation, which never repeats within a
+// Session. Commands and rescans are never stale.
 func stale(s State, ev Event) bool {
 	switch ev.Kind {
 	case EventDone:
@@ -208,8 +208,9 @@ func applyDone(s State, effect Effect, outcome Outcome) (State, []Effect) {
 	}
 }
 
-// noticeOnError reports err under prefix. A missing binary already names
-// itself ("adb not found at …"), so it is shown without the prefix.
+// noticeOnError reports err under prefix. The error for a missing binary
+// already names the binary, as in "adb not found at …", so the Notice shows
+// that error without the prefix.
 func noticeOnError(s State, err error, prefix string) (State, []Effect) {
 	if err == nil {
 		return s, nil
@@ -220,13 +221,14 @@ func noticeOnError(s State, err error, prefix string) (State, []Effect) {
 	return setNotice(s, prefix+": "+err.Error())
 }
 
-// applyEnvLoaded starts a new epoch with a freshly loaded Environment and
-// reads the start-at-login setting again, because the user can change it
-// outside DroidDock in the OS settings. A
-// failed load still yields a fallback Environment: it is used at startup, so
-// DroidDock works without a readable config file, but a refresh keeps the
-// Environment the Session already has, so a broken edit does not switch the
-// SDK under the user.
+// applyEnvLoaded starts a new epoch with the Environment from the load.
+// It also reads the start-at-login setting again, because the user can change
+// it in the OS settings outside DroidDock.
+//
+// A failed load still gives a fallback Environment. At startup the Session
+// uses it, so DroidDock works without a readable config file. A refresh keeps
+// the Environment the Session already has, so a broken edit to the config
+// file does not change the SDK root while DroidDock runs.
 func applyEnvLoaded(s State, env environment.Env, err error) (State, []Effect) {
 	firstLoad := s.Epoch == 0
 	s.Epoch++

@@ -1,51 +1,58 @@
 # DroidDock
 
-A tray-only Android emulator (AVD) manager for macOS, Windows and Linux, built
-with Go and Fyne. It replaces the everyday Android half of
-[MiniSim](https://github.com/okwasniewski/MiniSim) with a small utility that
-never opens a window.
+DroidDock is a tray-only manager for Android emulators (AVDs) on macOS,
+Windows and Linux, built with Go and Fyne. It does the everyday Android tasks
+of [MiniSim](https://github.com/okwasniewski/MiniSim), and it never opens a
+window.
 
 ## Features
 
-- Lists AVDs directly from the AVD home (`*.ini` files), no `emulator` spawn.
-- Live running state from a single `host:track-devices` socket to the adb server.
-- Name lookups and shutdown through the emulator console; the adb program is
-  only run to start the adb server.
-- Boot, cold boot (`-no-snapshot`) and run without audio (`-no-audio`).
-- Shut down a running emulator.
-- Copy an AVD name or adb serial.
-- Delete an AVD with a two-click confirmation; the emulator is stopped first.
-- Settings menu with SDK path, config file editing, refresh and start at login.
-- Dismissible error row and an append-only log file.
-- The macOS menu bar icon is a template image, so it matches light and dark mode.
+- Lists AVDs by reading the `*.ini` files in the AVD home, without running the
+  emulator.
+- Shows which AVDs are running from one `host:track-devices` connection to the
+  adb server.
+- Gets each running emulator's AVD name and shuts emulators down through the
+  emulator console. DroidDock runs the adb program only to start the adb
+  server.
+- Starts an AVD with a normal boot, a cold boot that uses `-no-snapshot`, or a
+  run without audio that uses `-no-audio`.
+- Shuts down a running emulator.
+- Copies an AVD name or an emulator's adb serial.
+- Deletes an AVD after a two-click confirmation, and stops its emulator first.
+- Has a Settings menu with the SDK root, the config file, Refresh now and
+  Start at login.
+- Shows a dismissible Notice at the top of the menu when something fails, and
+  appends each Notice to a log file.
+- Uses a template image for the macOS menu bar icon, so the icon matches light
+  and dark mode.
 
-There is no window, and nothing polls while the app is idle. Opening the menu
-costs nothing: the menu is built ahead of time and rebuilt only when its
-content changes.
+The adb server tells DroidDock when an emulator starts or stops, so DroidDock
+does not poll for running emulators. It reads the AVD home again once a
+minute. Opening the menu does no work, because DroidDock builds the menu in
+advance and rebuilds it only when its content changes.
 
 ## Requirements
 
-- Go 1.27.5 or newer to build.
-- Android SDK with `platform-tools/adb` and `emulator/emulator`.
-- macOS: Fyne uses Cocoa/OpenGL; no extra packages.
-- Windows: the emulator and adb from the Android SDK.
-- Linux: a tray implementation (StatusNotifier/AppIndicator) plus GTK/OpenGL
-  runtime packages. Package names vary by distribution; install your distro's
-  Fyne runtime dependencies.
+- Go 1.27.5 or newer and a C compiler to build, because Fyne uses cgo.
+- The Android SDK, with `platform-tools/adb` and `emulator/emulator`.
+- On Linux, a tray host that supports StatusNotifierItem or AppIndicator, and
+  the packages that [Fyne lists](https://docs.fyne.io/started/) for your
+  distribution.
 
-The SDK is discovered in this order:
+DroidDock looks for the SDK root in this order:
 
 1. `androidSDKPath` in the config file
 2. `ANDROID_HOME`
 3. `ANDROID_SDK_ROOT`
-4. The platform default (`~/Library/Android/sdk`, `%LOCALAPPDATA%\Android\Sdk`
-   or `~/Android/Sdk`)
+4. The platform default, which is `~/Library/Android/sdk` on macOS,
+   `%LOCALAPPDATA%\Android\Sdk` on Windows and `~/Android/Sdk` on Linux
 
-AVDs are read from the same locations as the Android emulator:
+DroidDock reads AVDs from the same AVD home as the Android emulator, which is
+the first of these that is set:
 
 1. `ANDROID_AVD_HOME`
 2. `$ANDROID_PREFS_ROOT/avd`
-3. `$ANDROID_SDK_HOME/avd` (deprecated)
+3. `$ANDROID_SDK_HOME/avd`, which the emulator deprecates
 4. `~/.android/avd`
 
 ## Run
@@ -67,41 +74,42 @@ Or install it into `$(go env GOPATH)/bin`:
 go install github.com/circleous/droiddock@latest
 ```
 
-Only one instance can run per user. Launching a second copy detects the
-existing one through a lock file and exits immediately.
+Only one DroidDock runs per user. A second copy finds the lock file of the
+first one and exits.
 
-The app opens no windows and has no Dock icon; click its icon in the menu bar
-or system tray.
+DroidDock opens no windows and has no Dock icon. Click its icon in the menu bar
+or the system tray.
 
 ## Menu
 
 ```text
-⚠ <error>                 dismisses the error
+⚠ <notice>                dismisses the Notice
 ────────────
 ○ Pixel_4              ▸  stopped AVD
 ● A16_Playstore        ▸  running AVD
 ────────────
-Settings               ▸  SDK path, Edit config file…, Refresh now, Start at login
+Settings               ▸  Android SDK, Edit config file…, Refresh now, Start at login
 ────────────
 Quit
 ```
 
-Stopped AVD submenu: Boot, Cold boot, Run without audio, Copy name, Delete…
-Running AVD submenu: Shutdown, Copy name, Copy serial, Delete…
+A stopped AVD's submenu has **Boot**, **Cold boot**, **Run without audio**,
+**Copy name** and **Delete…**. A running AVD's submenu has **Shutdown**,
+**Copy name**, **Copy serial** and **Delete…**.
 
-Delete requires two clicks. The first click changes the item to
-`Confirm delete <name>` for eight seconds; the second click stops the emulator
-(if needed) and removes the `.ini` file and `.avd` directory.
+Delete needs two clicks. The first click changes the item to
+`Confirm delete <name>` for eight seconds. The second click stops the emulator
+if it is running, then removes the `.ini` file and the `.avd` directory.
 
 ## Configuration
 
-The config file is created on first run:
+DroidDock creates the config file on first run, at this path:
 
-| OS      | Path                                                        |
-| ------- | ----------------------------------------------------------- |
-| macOS   | `~/Library/Application Support/droiddock/config.toml`        |
-| Linux   | `$XDG_CONFIG_HOME/droiddock/config.toml` (or `~/.config/...`) |
-| Windows | `%AppData%\droiddock\config.toml`                            |
+| OS      | Path                                                                                   |
+| ------- | -------------------------------------------------------------------------------------- |
+| macOS   | `~/Library/Application Support/droiddock/config.toml`                                  |
+| Linux   | `$XDG_CONFIG_HOME/droiddock/config.toml`, or `~/.config/droiddock/config.toml` without it |
+| Windows | `%AppData%\droiddock\config.toml`                                                      |
 
 ```toml
 androidSDKPath = ""
@@ -110,35 +118,38 @@ adbServerAddress = ""
 adbServerPort = 0
 ```
 
-| Key                | Meaning                                                              |
-| ------------------ | -------------------------------------------------------------------- |
-| `androidSDKPath`   | Overrides SDK discovery. Leave empty to use env/defaults.            |
-| `launchFlags`      | Extra flags appended to every `emulator @name ...` launch.           |
-| `adbServerAddress` | adb server host. Empty uses `ANDROID_ADB_SERVER_ADDRESS`/`127.0.0.1`. |
-| `adbServerPort`    | adb server port. `0` uses `ANDROID_ADB_SERVER_PORT`/`5037`.          |
+| Key                | Meaning                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| `androidSDKPath`   | The SDK root. When it is empty, DroidDock uses the environment variables and the platform default. |
+| `launchFlags`      | Extra flags that DroidDock adds to every `emulator @name ...` launch.                         |
+| `adbServerAddress` | The adb server host. When it is empty, DroidDock uses `ANDROID_ADB_SERVER_ADDRESS`, then `127.0.0.1`. |
+| `adbServerPort`    | The adb server port. When it is `0`, DroidDock uses `ANDROID_ADB_SERVER_PORT`, then `5037`.   |
 
-Config changes are applied when you choose **Settings → Refresh now** or
-restart the app. **Edit config file…** opens the file in your default editor.
+DroidDock applies config changes when you choose **Refresh now** in the
+**Settings** menu, and when it starts. **Edit config file…** opens the file in
+your default text editor.
 
 ## Start at login
 
-**Settings → Start at login** adds DroidDock to the programs your OS starts
-when you log in. It registers the executable that is running now, so turn it
-on from the copy you mean to keep: on macOS, a `DroidDock.app` built as in
-[Packaging](#packaging) and moved to `/Applications`. A `go run` build lives
-in a temporary folder that Go deletes. To change the path, turn the setting
-off and on again from the new copy.
+**Start at login** in the **Settings** menu adds DroidDock to the programs
+that your OS starts when you log in. It registers the executable that is
+running now, so turn it on from the copy that you mean to keep. On macOS, that
+copy is a `DroidDock.app` that you built as described in
+[Packaging](#packaging) and moved to `/Applications`. `go run` builds into a
+temporary folder that Go deletes. To change the path, turn the setting off and
+on again from the new copy.
 
-| OS      | Entry                                                                 |
-| ------- | --------------------------------------------------------------------- |
-| macOS   | `~/Library/LaunchAgents/io.github.circleous.droiddock.plist`          |
-| Linux   | `$XDG_CONFIG_HOME/autostart/io.github.circleous.droiddock.desktop`    |
+| OS      | Entry                                                                        |
+| ------- | ---------------------------------------------------------------------------- |
+| macOS   | `~/Library/LaunchAgents/io.github.circleous.droiddock.plist`                 |
+| Linux   | `$XDG_CONFIG_HOME/autostart/io.github.circleous.droiddock.desktop`           |
 | Windows | `DroidDock` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` |
 
-The checkmark shows whether the entry exists. It is read again on
-**Refresh now**, so it follows an entry you remove yourself. On macOS 13 and
-later, switching DroidDock off under **System Settings → General → Login
-Items** leaves the file in place, so the checkmark stays on.
+The checkmark shows whether the entry exists. DroidDock checks again on
+**Refresh now**, so the checkmark goes off when you remove the entry yourself.
+On macOS 13 and later, switching DroidDock off in **System Settings**, under
+**General** and then **Login Items**, leaves the file in place. The checkmark
+then stays on.
 
 ## Packaging
 
@@ -148,9 +159,9 @@ Items** leaves the file in place, so the checkmark stays on.
 fyne package -os darwin
 ```
 
-DroidDock makes itself a menu bar app when it starts. Adding `LSUIElement` to
-the generated `DroidDock.app` tells macOS so before launch. Sign the bundle
-again after the change:
+DroidDock makes itself a menu bar app when it starts. Add `LSUIElement` to the
+generated `DroidDock.app` so that macOS also knows this before launch, and then
+sign the bundle again:
 
 ```sh
 /usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" DroidDock.app/Contents/Info.plist
@@ -166,7 +177,7 @@ Build without a console window:
 go build -ldflags -H=windowsgui -o droiddock.exe .
 ```
 
-Fyne packaging also works: `fyne package -os windows`.
+You can also package it with `fyne package -os windows`.
 
 ### Linux
 
@@ -176,7 +187,7 @@ go build -o droiddock .
 fyne package -os linux
 ```
 
-Make sure a tray host is running (GNOME needs an AppIndicator extension).
+A tray host must be running. GNOME needs an AppIndicator extension for this.
 
 ## Development
 
@@ -186,17 +197,18 @@ go vet ./...
 go test -race ./...
 ```
 
-The non-GUI packages cross-compile for other operating systems:
+The packages under `internal` cross-compile for other operating systems:
 
 ```sh
 GOOS=windows go build ./internal/...
 GOOS=linux go build ./internal/...
 ```
 
-The Fyne entry point itself needs cgo and must be built on each target OS.
+The Fyne entry point needs cgo, so build it on each target OS.
 
-The emulator console tests in `internal/adb` drive a real emulator and skip
-without one. Start an emulator and name it:
+The emulator console tests in `internal/adb` use a real emulator, and they
+skip unless `DROIDDOCK_TEST_EMULATOR` and `DROIDDOCK_TEST_AVD` are set. Start an
+emulator, then pass its serial and AVD name:
 
 ```sh
 emulator -avd Pixel_4 -no-window -no-audio -read-only -no-snapshot-save &
@@ -204,12 +216,12 @@ DROIDDOCK_TEST_EMULATOR=emulator-5554 DROIDDOCK_TEST_AVD=Pixel_4 \
   go test -run Emulator ./internal/adb/
 ```
 
-Add `DROIDDOCK_TEST_STOP=1` to also test shutting it down; that stops the
-emulator.
+Add `DROIDDOCK_TEST_STOP=1` to also test Stop. That test shuts the emulator
+down.
 
-Runtime errors are appended to `droiddock.log` under the user cache directory
-(`~/Library/Caches/droiddock/droiddock.log` on macOS).
+DroidDock appends each Notice to `droiddock.log` in the user cache directory.
+On macOS, that file is `~/Library/Caches/droiddock/droiddock.log`.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+DroidDock is released under the MIT License. See [LICENSE](LICENSE).

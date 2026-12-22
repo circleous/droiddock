@@ -4,13 +4,15 @@ import (
 	"os/exec"
 )
 
-// Exe returns the platform-specific executable name for name.
+// Exe returns name with this platform's executable suffix, which is .exe on
+// Windows and empty elsewhere.
 func Exe(name string) string {
 	return name + exeSuffix()
 }
 
 // StartDetached starts path with args in its own session and returns without
-// waiting. The process is reaped in the background.
+// waiting. A goroutine waits for the process, so that it does not stay a
+// zombie after it exits.
 func StartDetached(path string, args []string) error {
 	cmd := exec.Command(path, args...)
 	Detach(cmd)

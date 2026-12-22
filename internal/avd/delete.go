@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// Delete removes an AVD's .ini file and its .avd directory. It refuses paths
-// that are obviously unsafe to remove recursively.
+// Delete removes an AVD's .ini file and its .avd directory. It refuses an empty
+// name, a name that contains a path separator, an empty directory, the
+// filesystem root, the user home directory, and a directory named . or ..
 func Delete(entry Entry) error {
 	name := strings.TrimSpace(entry.Name)
 	if name == "" {

@@ -18,7 +18,7 @@ const (
 )
 
 // Event is one tagged input to Apply. Apply drops an event that arrives too
-// late to apply: see stale for the rule for each kind.
+// late to apply. The function stale holds the rule for each kind.
 type Event struct {
 	Kind  EventKind
 	Epoch uint64 // DevicesChanged, Connection

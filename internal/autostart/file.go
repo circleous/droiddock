@@ -26,7 +26,8 @@ func (l Login) Enabled() (bool, error) {
 }
 
 // Set writes the entry for l.Exe when on is true, replacing any earlier one,
-// and removes it when on is false. It does not start or stop the program now.
+// and removes it when on is false. It does not start or stop the program, so
+// the change takes effect at the next login.
 func (l Login) Set(on bool) error {
 	path, err := l.path()
 	if err != nil {

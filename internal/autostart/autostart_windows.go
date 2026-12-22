@@ -28,8 +28,8 @@ func (l Login) Enabled() (bool, error) {
 }
 
 // Set writes the Run value for l.Exe when on is true, replacing any earlier
-// one, and deletes it when on is false. It does not start or stop the program
-// now.
+// one, and deletes it when on is false. It does not start or stop the
+// program, so the change takes effect at the next login.
 func (l Login) Set(on bool) error {
 	if !on {
 		key, err := registry.OpenKey(registry.CURRENT_USER, runKey, registry.SET_VALUE)

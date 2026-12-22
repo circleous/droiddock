@@ -28,7 +28,9 @@ func Build(state State) []Node {
 	return nodes
 }
 
-// Hash returns a stable fingerprint of a node tree.
+// Hash returns a fingerprint of a node tree that is equal for equal trees. The
+// controller compares fingerprints to skip updating the tray when the menu has
+// not changed.
 func Hash(nodes []Node) string {
 	data, err := json.Marshal(nodes)
 	if err != nil {

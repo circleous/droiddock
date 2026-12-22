@@ -11,9 +11,9 @@ import (
 	"testing"
 )
 
-// Sessions recorded from Android emulator 36.5.11.0 with nc, the home
-// directory replaced. Each one is the console's side only: the console does
-// not echo what the client sends.
+// These sessions were recorded with nc from Android emulator 36.5.11.0, with
+// the home directory replaced by /home/me. Each one holds only the console's
+// side, because the console does not echo what the client sends.
 const (
 	recordedGreeting = "Android Console: Authentication required\r\n" +
 		"Android Console: type 'auth <auth_token>' to authenticate\r\n" +

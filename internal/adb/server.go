@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// The adb server protocol: a client sends a service request as four hex
-// digits of length and the service name. The server answers OKAY, or FAIL and
-// a length-prefixed message. Device lists then arrive as length-prefixed
-// frames.
+// In the adb server protocol, a client sends a service request as four hex
+// digits of length followed by the service name. The server answers OKAY, or
+// FAIL followed by a length-prefixed message. Device lists then arrive as
+// length-prefixed frames.
 
 const (
 	dialTimeout        = 2 * time.Second
@@ -57,7 +57,7 @@ func openService(ctx context.Context, addr, service string) (conn net.Conn, rele
 	return conn, release, nil
 }
 
-// readFrame reads one length-prefixed payload.
+// readFrame reads one payload that starts with its length in four hex digits.
 func readFrame(r io.Reader) (string, error) {
 	var lengthBuf [4]byte
 	if _, err := io.ReadFull(r, lengthBuf[:]); err != nil {
@@ -74,7 +74,8 @@ func readFrame(r io.Reader) (string, error) {
 	return string(payload), nil
 }
 
-// listDevices returns the device list the adb server at addr reports now.
+// listDevices returns the device list that the adb server at addr reports for
+// one host:devices request.
 func listDevices(ctx context.Context, addr string) ([]Device, error) {
 	conn, release, err := openService(ctx, addr, "host:devices")
 	if err != nil {

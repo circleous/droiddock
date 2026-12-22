@@ -2,8 +2,7 @@ package session
 
 import "github.com/circleous/droiddock/internal/menu"
 
-// View is the only state-to-menu projection: it maps session state onto the
-// menu model.
+// View is the only place that turns session state into the menu model.
 func View(s State) []menu.Node {
 	notice := s.ErrorText
 	if notice == "" {

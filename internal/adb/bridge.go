@@ -18,13 +18,14 @@ const (
 type sleepFunc func(ctx context.Context, d time.Duration) error
 
 // Bridge asks running emulators for their AVD name and stops them. It talks
-// to each emulator's console, and to the adb server to see an emulator go. It
-// runs no program.
+// to each emulator's console, and to the adb server to confirm that a stopped
+// emulator has left the device list. It runs no program.
 type Bridge struct {
 	Addr      string // adb server address
 	TokenPath string // emulator console auth token file, "" when unknown
 
-	// Tests replace these.
+	// Tests replace these. When one is nil, the Bridge uses the real console,
+	// adb server, clock or sleep.
 	kill    func(ctx context.Context, serial string) error
 	devices func(ctx context.Context) ([]Device, error)
 	now     func() time.Time
@@ -46,9 +47,10 @@ func (b Bridge) AvdName(ctx context.Context, serial string) (string, error) {
 }
 
 // Stop asks the emulator behind serial to shut down and waits until the adb
-// server no longer lists it. A console that refuses kill fails at once. A
-// console that cannot be reached, or that closes before it answers, does
-// not: the emulator may already be gone or going, so the device list decides.
+// server no longer lists it. Stop fails at once when the console refuses
+// kill. It does not fail when the console cannot be reached or closes before
+// it answers, because the emulator may already be exiting. In that case the
+// device list decides.
 func (b Bridge) Stop(ctx context.Context, serial string) error {
 	killErr := b.killEmulator(ctx, serial)
 	if err := ctx.Err(); err != nil {

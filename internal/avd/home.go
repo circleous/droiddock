@@ -4,8 +4,8 @@ import (
 	"path/filepath"
 )
 
-// ResolveHome returns the AVD home directory using the same precedence as the
-// Android emulator. Relative and empty environment values are ignored. It
+// ResolveHome returns the AVD home directory with the same precedence as the
+// Android emulator. It ignores relative and empty environment values. It
 // returns "" when no variable applies and userHome is unknown.
 func ResolveHome(lookup func(string) string, userHome string) string {
 	if v := lookup("ANDROID_AVD_HOME"); v != "" && filepath.IsAbs(v) {

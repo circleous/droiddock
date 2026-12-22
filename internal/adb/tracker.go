@@ -46,8 +46,8 @@ type Device struct {
 	State  string
 }
 
-// ResolveAddr builds the adb server address. Explicit config wins, then the
-// adb environment variables, then 127.0.0.1:5037.
+// ResolveAddr builds the adb server address. The config values come first,
+// then the adb environment variables, then 127.0.0.1:5037.
 func ResolveAddr(address string, port int, lookup func(string) string) string {
 	host := strings.TrimSpace(address)
 	if host == "" {
@@ -70,7 +70,8 @@ func ResolveAddr(address string, port int, lookup func(string) string) string {
 	return net.JoinHostPort(host, strconv.Itoa(effectivePort))
 }
 
-// ParseDevices parses a host:track-devices payload into devices.
+// ParseDevices parses a device-list payload, which has one line of serial and
+// state per device. It skips a line with fewer than two fields.
 func ParseDevices(payload string) []Device {
 	var devices []Device
 	for _, line := range strings.Split(payload, "\n") {
@@ -143,9 +144,9 @@ func (t tracker) run(ctx context.Context, reports Reports) {
 	}
 }
 
-// streamTrackDevices subscribes to the adb device list. onDevices is called
-// for every frame the server sends, including empty frames (with nil).
-// It returns when ctx is cancelled or the connection fails.
+// streamTrackDevices subscribes to the adb device list. It calls onDevices for
+// every frame that the server sends, with nil for an empty frame. It returns
+// when ctx is cancelled or the connection fails.
 func streamTrackDevices(ctx context.Context, addr string, onDevices func([]Device)) error {
 	conn, release, err := openService(ctx, addr, trackRequest)
 	if err != nil {

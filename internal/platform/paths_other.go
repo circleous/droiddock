@@ -19,7 +19,7 @@ func exeSuffix() string {
 	return ""
 }
 
-// OpenInEditor is unsupported on this platform.
+// OpenInEditor always returns an error on this platform.
 func OpenInEditor(string) error {
 	return errors.New("opening a file editor is not supported on this platform")
 }
